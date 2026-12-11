@@ -1,9 +1,11 @@
 from app.models.ai_usage import AIUsageLog
 from app.models.document import Document
 from app.models.github import (
+    GitHubBlobCleanupTask,
     GitHubConnection,
     GitHubOAuthState,
     GitHubRepository,
+    GitHubRepositoryFile,
     GitHubRepositorySync,
     GitHubSyncJob,
 )
@@ -32,4 +34,6 @@ __all__ = [
     "GitHubRepository",
     "GitHubSyncJob",
     "GitHubRepositorySync",
+    "GitHubRepositoryFile",
+    "GitHubBlobCleanupTask",
 ]

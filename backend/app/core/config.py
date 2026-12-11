@@ -123,6 +123,25 @@ class Settings(BaseSettings):
     github_sync_max_tree_entries: int = Field(default=10_000, ge=10, le=200_000)
     github_sync_max_tree_requests: int = Field(default=50, ge=1, le=500)
 
+    # GitHub Intelligence Milestone 2 — Stage 2B Source Retrieval & Secret Redaction
+    github_sync_max_file_bytes: int = Field(default=262_144, ge=1024, le=2_097_152)
+    github_sync_max_total_source_bytes: int = Field(
+        default=26_214_400, ge=65_536, le=268_435_456
+    )
+    github_sync_max_fetch_files: int = Field(default=500, ge=1, le=5000)
+    github_sync_blob_concurrency: int = Field(default=4, ge=1, le=10)
+    github_sync_secret_scanner_startup_timeout_seconds: float = Field(
+        default=10.0, ge=0.5, le=60.0
+    )
+    github_sync_secret_scanner_timeout_seconds: float = Field(
+        default=2.0, ge=0.2, le=30.0
+    )
+    github_sync_max_scan_line_length: int = Field(default=16_384, ge=1024, le=262_144)
+    github_sync_orphan_grace_seconds: int = Field(default=3600, ge=60, le=86_400)
+    github_sync_orphan_sweep_interval_seconds: int = Field(
+        default=3600, ge=60, le=86_400
+    )
+
     @field_validator("jwt_secret_key")
     @classmethod
     def reject_placeholder_secret(cls, value: str) -> str:

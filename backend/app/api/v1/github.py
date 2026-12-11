@@ -283,7 +283,7 @@ def get_registered_github_repository(
     "/repositories/{repo_id}/sync",
     response_model=GitHubSyncJobResponse,
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Enqueue a Stage 2A repository tree synchronization job",
+    summary="Enqueue a repository synchronization job (Stage 2B source retrieval default)",
 )
 def trigger_repository_sync(
     repo_id: uuid.UUID,
@@ -299,6 +299,7 @@ def trigger_repository_sync(
             repository=repo,
             owner_id=current_user.id,
             sync_mode=payload.mode,
+            job_scope=payload.scope,
         )
         return GitHubSyncJobResponse.model_validate(job)
     except GitHubError as exc:
@@ -345,6 +346,7 @@ def get_repository_sync_status(
         latest = manager.get_latest_job_for_repository(db, repo.id)
         return GitHubRepositorySyncStatusResponse(
             repository_id=repo.id,
+            active_sync_id=repo.active_sync_id,
             sync_status=repo.sync_status,
             intelligence_level=repo.intelligence_level,
             is_accessible=repo.is_accessible,

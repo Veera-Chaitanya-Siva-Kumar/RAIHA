@@ -47,8 +47,14 @@ from app.github.schemas import (
     GitHubRepositoryListResponse,
     GitHubRepositoryResponse,
 )
+from app.github.cleanup import GitHubBlobCleanupManager
 from app.github.vault import GitHubTokenVault
-from app.models.github import GitHubConnection, GitHubOAuthState, GitHubRepository
+from app.models.github import (
+    GitHubConnection,
+    GitHubOAuthState,
+    GitHubRepository,
+    GitHubRepositoryFile,
+)
 from app.models.user import User
 
 logger = logging.getLogger("raiha.github.service")
@@ -929,5 +935,28 @@ class GitHubIntegrationService:
             raise GitHubPermissionError(
                 "You do not have permission to remove this repository."
             )
+
+        storage_keys = [
+            key
+            for key in db.scalars(
+                select(GitHubRepositoryFile.sanitized_storage_key).where(
+                    GitHubRepositoryFile.repository_id == entity.id,
+                    GitHubRepositoryFile.sanitized_storage_key.is_not(None),
+                )
+            ).all()
+            if key
+        ]
+        # Clear composite active_sync_id FK pointer before cascade-deleting sync history
+        entity.active_sync_id = None
+        db.flush()
         db.delete(entity)
+        if storage_keys:
+            GitHubBlobCleanupManager.enqueue_keys(
+                db,
+                owner_id=current_user.id,
+                repository_id=None,
+                storage_keys=storage_keys,
+                reason="repository_deleted",
+                commit=False,
+            )
         db.commit()

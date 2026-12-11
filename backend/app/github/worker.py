@@ -14,8 +14,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.core.database import get_session_factory
+from app.github.cleanup import GitHubBlobCleanupManager
 from app.github.job_manager import GitHubSyncJobManager
 from app.github.sync_service import GitHubRepositorySyncService
+from app.services.storage_service import LocalStorageBackend
 
 logger = logging.getLogger("raiha.github.worker")
 
@@ -29,6 +31,8 @@ class GitHubSyncWorker:
         session_factory: sessionmaker[Session] | None = None,
         sync_service: GitHubRepositorySyncService | None = None,
         job_manager: GitHubSyncJobManager | None = None,
+        cleanup_manager: GitHubBlobCleanupManager | None = None,
+        storage: LocalStorageBackend | None = None,
         settings: Settings | None = None,
         worker_id: str | None = None,
         poll_interval_seconds: float | None = None,
@@ -38,9 +42,12 @@ class GitHubSyncWorker:
         self._explicit_settings = settings
         self.settings = active_settings
         self.session_factory = session_factory or get_session_factory()
+        self.storage = storage or LocalStorageBackend(active_settings.resolved_storage_path)
         self.job_manager = job_manager or GitHubSyncJobManager()
+        self.cleanup_manager = cleanup_manager or GitHubBlobCleanupManager()
         self.sync_service = sync_service or GitHubRepositorySyncService(
             job_manager=self.job_manager,
+            storage=self.storage,
             settings=active_settings,
         )
         self.worker_id = worker_id or f"ghsync-{socket.gethostname()}-{uuid.uuid4().hex[:8]}"
@@ -55,6 +62,7 @@ class GitHubSyncWorker:
             else active_settings.github_sync_lease_seconds
         )
         self._stop_event = threading.Event()
+        self._last_orphan_sweep_at = 0.0
 
     def request_shutdown(self) -> None:
         """Stop claiming new jobs and shut down cleanly after active job returns."""
@@ -64,12 +72,25 @@ class GitHubSyncWorker:
     def should_stop(self) -> bool:
         return self._stop_event.is_set()
 
+    def _run_cleanup_and_optional_sweep(self, db: Session) -> int:
+        cleaned = self.cleanup_manager.process_due_tasks(db, storage=self.storage)
+        now_mono = time.monotonic()
+        if (now_mono - self._last_orphan_sweep_at) >= self.settings.github_sync_orphan_sweep_interval_seconds:
+            self._last_orphan_sweep_at = now_mono
+            cleaned += self.cleanup_manager.reconcile_orphaned_blobs(
+                db,
+                storage=self.storage,
+                grace_seconds=self.settings.github_sync_orphan_grace_seconds,
+            )
+        return cleaned
+
     def run_once(self) -> bool:
-        """Recover expired leases, atomically claim one queued sync job, and run it."""
+        """Process due cleanups, recover expired leases, atomically claim & execute one job."""
         if self.should_stop:
             return False
 
         with self.session_factory() as db:
+            cleaned = self._run_cleanup_and_optional_sweep(db)
             self.job_manager.recover_expired_jobs(db)
             claimed = self.job_manager.claim_next_job(
                 db,
@@ -78,7 +99,7 @@ class GitHubSyncWorker:
             )
 
         if claimed is None:
-            return False
+            return cleaned > 0
 
         job_id = claimed.id
         stop_heartbeat = threading.Event()
@@ -115,20 +136,23 @@ class GitHubSyncWorker:
 
     def run_forever(self) -> None:
         logger.info("RAIHA GitHub Sync Worker started (worker_id=%s)", self.worker_id)
-        while not self.should_stop:
-            try:
-                processed = self.run_once()
-            except Exception as exc:
-                logger.warning(
-                    "GitHub sync worker iteration error: %s",
-                    type(exc).__name__,
-                )
-                processed = False
+        try:
+            while not self.should_stop:
+                try:
+                    processed = self.run_once()
+                except Exception as exc:
+                    logger.warning(
+                        "GitHub sync worker iteration error: %s",
+                        type(exc).__name__,
+                    )
+                    processed = False
 
-            if not processed:
-                self._stop_event.wait(self.poll_interval)
-            else:
-                time.sleep(0.01)
+                if not processed:
+                    self._stop_event.wait(self.poll_interval)
+                else:
+                    time.sleep(0.01)
+        finally:
+            self.sync_service.close()
 
         logger.info("RAIHA GitHub Sync Worker shut down cleanly (worker_id=%s)", self.worker_id)
 

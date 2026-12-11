@@ -97,6 +97,7 @@ class GitHubRepositoryResponse(BaseModel):
 
 
 class GitHubRepositoryDetailResponse(GitHubRepositoryResponse):
+    active_sync_id: uuid.UUID | None = None
     last_synced_tree_sha: str | None = None
     sync_summary: dict[str, Any] = Field(default_factory=dict)
 
@@ -108,6 +109,7 @@ class GitHubRepositoryListResponse(BaseModel):
 
 class GitHubSyncTriggerRequest(BaseModel):
     mode: Literal["auto", "incremental", "force_full"] = "auto"
+    scope: Literal["source_retrieval", "tree_discovery"] = "source_retrieval"
 
 
 class GitHubSyncJobResponse(BaseModel):
@@ -133,6 +135,7 @@ class GitHubSyncJobResponse(BaseModel):
 
 class GitHubRepositorySyncStatusResponse(BaseModel):
     repository_id: uuid.UUID
+    active_sync_id: uuid.UUID | None = None
     sync_status: str
     intelligence_level: str
     is_accessible: bool
@@ -166,6 +169,12 @@ class GitHubRepositorySyncHistoryItem(BaseModel):
     symlinks_detected: int
     submodules_detected: int
     excluded_entries_count: int
+    files_retrieved: int = 0
+    files_skipped: int = 0
+    files_failed: int = 0
+    files_quarantined: int = 0
+    secrets_redacted_total: int = 0
+    sanitized_bytes_persisted: int = 0
     partial_reasons: list[str] = Field(default_factory=list)
     sync_summary: dict[str, Any] = Field(default_factory=dict)
     error_code: str | None = None

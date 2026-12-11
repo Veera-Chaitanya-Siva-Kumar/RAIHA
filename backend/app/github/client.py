@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import logging
 import re
 import time
@@ -14,6 +16,7 @@ from urllib.parse import quote
 import httpx
 
 from app.github.exceptions import (
+    GitHubBlobTooLargeError,
     GitHubEmptyRepositoryError,
     GitHubPermissionError,
     GitHubRateLimitError,
@@ -99,6 +102,12 @@ class GitHubTreeResult:
     sha: str
     truncated: bool
     entries: list[GitHubTreeEntry]
+
+
+@dataclass(frozen=True)
+class GitHubBlobResult:
+    sha: str
+    content_bytes: bytes
 
 
 class _BoundedETagCache:
@@ -572,4 +581,113 @@ class AsyncGitHubClient:
             sha=str(data.get("sha") or tree_sha),
             truncated=bool(data.get("truncated", False)),
             entries=entries,
+        )
+
+    async def get_git_blob_bounded(
+        self,
+        *,
+        access_token: str,
+        full_name: str,
+        blob_sha: str,
+        max_file_bytes: int,
+    ) -> GitHubBlobResult:
+        """Stream GET /git/blobs/{sha} enforcing wire/decoded byte limits with zero ETag caching."""
+        owner, repo = full_name.split("/", 1)
+        url = (
+            f"{self.api_base_url}/repos/{quote(owner, safe='')}/"
+            f"{quote(repo, safe='')}/git/blobs/{quote(blob_sha, safe='')}"
+        )
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {access_token}",
+            "X-GitHub-Api-Version": _API_VERSION,
+            "User-Agent": "RAIHA-GitHub-Intelligence/1.0",
+        }
+        # Account for Base64 4/3 expansion, GitHub 60-char line breaks, and JSON envelope
+        max_http_bytes = ((max_file_bytes * 4) // 3) + (max_file_bytes // 45) + 4096
+
+        buf = bytearray()
+        try:
+            async with self._new_client() as client:
+                async with client.stream("GET", url, headers=headers) as response:
+                    if response.status_code >= 400:
+                        err_buf = bytearray()
+                        async for err_chunk in response.aiter_bytes(chunk_size=4096):
+                            err_buf.extend(err_chunk[: max(0, 8192 - len(err_buf))])
+                            if len(err_buf) >= 8192:
+                                break
+                        # Build lightweight buffered Response so _raise_for_api_error reads bounded body cleanly
+                        bounded_resp = httpx.Response(
+                            status_code=response.status_code,
+                            headers=response.headers,
+                            content=bytes(err_buf),
+                        )
+                        self._raise_for_api_error(bounded_resp, context="/git/blobs")
+
+                    content_len_raw = response.headers.get("content-length")
+                    if content_len_raw and content_len_raw.isdigit():
+                        if int(content_len_raw) > max_http_bytes:
+                            raise GitHubBlobTooLargeError()
+
+                    async for chunk in response.aiter_bytes(chunk_size=16_384):
+                        if len(buf) + len(chunk) > max_http_bytes:
+                            raise GitHubBlobTooLargeError()
+                        buf.extend(chunk)
+        except GitHubBlobTooLargeError:
+            raise
+        except httpx.TimeoutException as exc:
+            raise GitHubUpstreamError(
+                "Timed out retrieving GitHub blob.",
+                status_code=504,
+                code="GITHUB_TIMEOUT",
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise GitHubUpstreamError(
+                "Unable to reach GitHub blob API.",
+                status_code=503,
+                code="GITHUB_CONNECTION_ERROR",
+            ) from exc
+
+        try:
+            payload = json.loads(buf.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise GitHubUpstreamError(
+                "GitHub returned an invalid JSON blob response.",
+                status_code=502,
+                code="GITHUB_INVALID_BLOB",
+            ) from exc
+        finally:
+            buf.clear()
+
+        if not isinstance(payload, dict) or payload.get("encoding") != "base64":
+            raise GitHubUpstreamError(
+                "Unsupported Git blob encoding returned by GitHub API.",
+                status_code=502,
+                code="GITHUB_INVALID_BLOB",
+            )
+
+        raw_b64 = payload.get("content")
+        if not isinstance(raw_b64, str):
+            raise GitHubUpstreamError(
+                "Missing base64 content in Git blob payload.",
+                status_code=502,
+                code="GITHUB_INVALID_BLOB",
+            )
+
+        try:
+            compact_b64 = "".join(raw_b64.split())
+            decoded = base64.b64decode(compact_b64, validate=True)
+        except Exception as exc:
+            raise GitHubUpstreamError(
+                "Malformed base64 content in Git blob response.",
+                status_code=502,
+                code="GITHUB_INVALID_BLOB",
+            ) from exc
+
+        if len(decoded) > max_file_bytes:
+            raise GitHubBlobTooLargeError()
+
+        return GitHubBlobResult(
+            sha=str(payload.get("sha") or blob_sha),
+            content_bytes=decoded,
         )

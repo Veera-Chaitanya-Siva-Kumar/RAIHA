@@ -14,7 +14,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import inspect, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.v1.github import get_github_service
@@ -25,7 +25,13 @@ from app.github.service import GitHubIntegrationService
 from app.github.sync_service import GitHubRepositorySyncService
 from app.github.worker import GitHubSyncWorker
 from app.main import app
-from app.models.github import GitHubConnection, GitHubRepository, GitHubRepositorySync, GitHubSyncJob
+from app.models.github import (
+    GitHubConnection,
+    GitHubRepository,
+    GitHubRepositoryFile,
+    GitHubRepositorySync,
+    GitHubSyncJob,
+)
 from tests.conftest import register_and_login
 
 
@@ -272,8 +278,10 @@ def test_stage2a_tree_discovery_worker_and_endpoints(stage2a_harness, test_engin
 
     repo_id = _connect_and_register(client, alice_h)
 
-    # Confirm no Stage 2D github_repository_files table exists in Stage 2A
-    assert "github_repository_files" not in inspect(test_engine).get_table_names()
+    # Explicit Stage 2A scope creates 0 file-inventory rows
+    assert (
+        db_session.scalar(select(func.count(GitHubRepositoryFile.id))) == 0
+    )
 
     # Initial sync status
     st0 = client.get(f"/api/v1/github/repositories/{repo_id}/sync-status", headers=alice_h)
@@ -281,8 +289,12 @@ def test_stage2a_tree_discovery_worker_and_endpoints(stage2a_harness, test_engin
     assert st0.json()["sync_status"] == "not_synced"
     assert st0.json()["intelligence_level"] == "none"
 
-    # Enqueue sync
-    sync_res = client.post(f"/api/v1/github/repositories/{repo_id}/sync", headers=alice_h)
+    # Enqueue explicit Stage 2A tree_discovery sync
+    sync_res = client.post(
+        f"/api/v1/github/repositories/{repo_id}/sync",
+        json={"scope": "tree_discovery"},
+        headers=alice_h,
+    )
     assert sync_res.status_code == 202
     assert sync_res.json()["status"] == "queued"
     assert sync_res.json()["job_scope"] == "tree_discovery"
@@ -320,6 +332,7 @@ def test_stage2a_tree_discovery_worker_and_endpoints(stage2a_harness, test_engin
     assert st1["sync_summary"]["symlinks_detected"] == 1
     assert st1["sync_summary"]["submodules_detected"] == 1
     assert st1["sync_summary"]["excluded_entries"] == 2  # node_modules dir + pkg/index.js
+    assert db_session.scalar(select(func.count(GitHubRepositoryFile.id))) == 0
 
     # History endpoint returns single immutable checkpoint
     hist = client.get(f"/api/v1/github/repositories/{repo_id}/sync-history", headers=alice_h).json()
@@ -357,7 +370,11 @@ def test_queue_skip_locked_and_lease_recovery_idempotency(stage2a_harness):
     headers = _auth_headers(alice["access_token"])
     repo_id = _connect_and_register(client, headers)
 
-    sync_res = client.post(f"/api/v1/github/repositories/{repo_id}/sync", headers=headers)
+    sync_res = client.post(
+        f"/api/v1/github/repositories/{repo_id}/sync",
+        json={"scope": "tree_discovery"},
+        headers=headers,
+    )
     job_id = uuid.UUID(sync_res.json()["id"])
 
     manager = GitHubSyncJobManager()
@@ -392,7 +409,11 @@ def test_queue_skip_locked_and_lease_recovery_idempotency(stage2a_harness):
         assert len(syncs) == 1
 
     # Lease expiration when attempts exhausted -> terminal failed (MAX_RETRIES_EXCEEDED)
-    sync_res_2 = client.post(f"/api/v1/github/repositories/{repo_id}/sync", headers=headers)
+    sync_res_2 = client.post(
+        f"/api/v1/github/repositories/{repo_id}/sync",
+        json={"scope": "tree_discovery"},
+        headers=headers,
+    )
     job_id_2 = uuid.UUID(sync_res_2.json()["id"])
     with session_factory() as db:
         claimed = manager.claim_next_job(db, worker_id="worker-dead", lease_seconds=60)
@@ -427,7 +448,11 @@ def test_bfs_truncated_fallback_and_empty_repo(stage2a_harness):
     )
     handler.truncated_recursive = True
 
-    client.post(f"/api/v1/github/repositories/{repo_id}/sync", headers=headers)
+    client.post(
+        f"/api/v1/github/repositories/{repo_id}/sync",
+        json={"scope": "tree_discovery"},
+        headers=headers,
+    )
     worker = GitHubSyncWorker(
         session_factory=session_factory,
         sync_service=limited_sync_service,
@@ -447,7 +472,11 @@ def test_bfs_truncated_fallback_and_empty_repo(stage2a_harness):
     # Empty repository resolves cleanly without failing
     handler.truncated_recursive = False
     handler.empty_repo = True
-    client.post(f"/api/v1/github/repositories/{repo_id}/sync", headers=headers)
+    client.post(
+        f"/api/v1/github/repositories/{repo_id}/sync",
+        json={"scope": "tree_discovery"},
+        headers=headers,
+    )
     assert worker.run_once() is True
 
     st2 = client.get(f"/api/v1/github/repositories/{repo_id}/sync-status", headers=headers).json()
@@ -549,7 +578,11 @@ def test_concurrent_token_refresh_serialization_and_error_policies(stage2a_harne
 
     # Rate limit 429 schedules transient retry with Retry-After respect
     handler.rate_limit_once_after_seconds = 30
-    client.post(f"/api/v1/github/repositories/{repo_id}/sync", headers=headers)
+    client.post(
+        f"/api/v1/github/repositories/{repo_id}/sync",
+        json={"scope": "tree_discovery"},
+        headers=headers,
+    )
     worker = GitHubSyncWorker(
         session_factory=session_factory,
         sync_service=sync_service,
@@ -594,7 +627,11 @@ def test_worker_run_forever_lease_renewal_and_permission_revocation(stage2a_harn
     repo_id = _connect_and_register(client, headers)
 
     # Verify renew_lease updates locked_until and returns cancel flag
-    sync_res = client.post(f"/api/v1/github/repositories/{repo_id}/sync", headers=headers)
+    sync_res = client.post(
+        f"/api/v1/github/repositories/{repo_id}/sync",
+        json={"scope": "tree_discovery"},
+        headers=headers,
+    )
     job_id = uuid.UUID(sync_res.json()["id"])
     manager = GitHubSyncJobManager()
     with session_factory() as db:

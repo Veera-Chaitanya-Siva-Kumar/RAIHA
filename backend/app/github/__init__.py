@@ -1,51 +1,62 @@
-"""RAIHA GitHub Intelligence package (Milestone 1: Auth, Token Vault & Discovery)."""
+"""RAIHA GitHub Intelligence package (lazy exports keep spawn worker startups minimal)."""
 
-from app.github.client import AsyncGitHubClient, redact_github_secrets
-from app.github.exceptions import (
-    GitHubDuplicateRepositoryError,
-    GitHubDuplicateSyncJobError,
-    GitHubEmptyRepositoryError,
-    GitHubError,
-    GitHubIntegrationNotConfiguredError,
-    GitHubNotConnectedError,
-    GitHubOAuthStateError,
-    GitHubPermissionError,
-    GitHubRateLimitError,
-    GitHubReconnectRequiredError,
-    GitHubRepositoryNotAccessibleError,
-    GitHubResourceNotFoundError,
-    GitHubSyncJobNotFoundError,
-    GitHubSyncNotCancellableError,
-    GitHubUpstreamError,
-    GitHubVaultError,
-)
-from app.github.job_manager import GitHubSyncJobManager
-from app.github.sync_service import GitHubRepositorySyncService
-from app.github.vault import GitHubTokenVault, parse_encryption_keyring
-from app.github.worker import GitHubSyncWorker
+from __future__ import annotations
 
-__all__ = [
-    "AsyncGitHubClient",
-    "GitHubDuplicateRepositoryError",
-    "GitHubDuplicateSyncJobError",
-    "GitHubEmptyRepositoryError",
-    "GitHubError",
-    "GitHubIntegrationNotConfiguredError",
-    "GitHubNotConnectedError",
-    "GitHubOAuthStateError",
-    "GitHubPermissionError",
-    "GitHubRateLimitError",
-    "GitHubReconnectRequiredError",
-    "GitHubRepositoryNotAccessibleError",
-    "GitHubRepositorySyncService",
-    "GitHubResourceNotFoundError",
-    "GitHubSyncJobManager",
-    "GitHubSyncJobNotFoundError",
-    "GitHubSyncNotCancellableError",
-    "GitHubSyncWorker",
-    "GitHubTokenVault",
-    "GitHubUpstreamError",
-    "GitHubVaultError",
-    "parse_encryption_keyring",
-    "redact_github_secrets",
-]
+from importlib import import_module
+from typing import Any
+
+_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "AsyncGitHubClient": ("app.github.client", "AsyncGitHubClient"),
+    "redact_github_secrets": ("app.github.client", "redact_github_secrets"),
+    "GitHubBlobCleanupManager": ("app.github.cleanup", "GitHubBlobCleanupManager"),
+    "GitHubBlobTooLargeError": ("app.github.exceptions", "GitHubBlobTooLargeError"),
+    "GitHubDuplicateRepositoryError": ("app.github.exceptions", "GitHubDuplicateRepositoryError"),
+    "GitHubDuplicateSyncJobError": ("app.github.exceptions", "GitHubDuplicateSyncJobError"),
+    "GitHubEmptyRepositoryError": ("app.github.exceptions", "GitHubEmptyRepositoryError"),
+    "GitHubError": ("app.github.exceptions", "GitHubError"),
+    "GitHubIntegrationNotConfiguredError": (
+        "app.github.exceptions",
+        "GitHubIntegrationNotConfiguredError",
+    ),
+    "GitHubNotConnectedError": ("app.github.exceptions", "GitHubNotConnectedError"),
+    "GitHubOAuthStateError": ("app.github.exceptions", "GitHubOAuthStateError"),
+    "GitHubPermissionError": ("app.github.exceptions", "GitHubPermissionError"),
+    "GitHubRateLimitError": ("app.github.exceptions", "GitHubRateLimitError"),
+    "GitHubReconnectRequiredError": ("app.github.exceptions", "GitHubReconnectRequiredError"),
+    "GitHubRepositoryNotAccessibleError": (
+        "app.github.exceptions",
+        "GitHubRepositoryNotAccessibleError",
+    ),
+    "GitHubResourceNotFoundError": ("app.github.exceptions", "GitHubResourceNotFoundError"),
+    "GitHubSecretRedactionError": ("app.github.exceptions", "GitHubSecretRedactionError"),
+    "GitHubSyncJobManager": ("app.github.job_manager", "GitHubSyncJobManager"),
+    "GitHubSyncJobNotFoundError": ("app.github.exceptions", "GitHubSyncJobNotFoundError"),
+    "GitHubSyncNotCancellableError": ("app.github.exceptions", "GitHubSyncNotCancellableError"),
+    "GitHubUpstreamError": ("app.github.exceptions", "GitHubUpstreamError"),
+    "GitHubVaultError": ("app.github.exceptions", "GitHubVaultError"),
+    "IsolatedSecretScannerExecutor": (
+        "app.github.secret_scanner",
+        "IsolatedSecretScannerExecutor",
+    ),
+    "RedactionVerifier": ("app.github.secret_scanner", "RedactionVerifier"),
+    "GitHubRepositorySyncService": (
+        "app.github.sync_service",
+        "GitHubRepositorySyncService",
+    ),
+    "GitHubTokenVault": ("app.github.vault", "GitHubTokenVault"),
+    "parse_encryption_keyring": ("app.github.vault", "parse_encryption_keyring"),
+    "GitHubSyncWorker": ("app.github.worker", "GitHubSyncWorker"),
+}
+
+__all__ = sorted(_LAZY_EXPORTS.keys())
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr_name = target
+    module = import_module(module_name)
+    value = getattr(module, attr_name)
+    globals()[name] = value
+    return value

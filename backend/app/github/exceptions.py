@@ -128,3 +128,13 @@ class GitHubSyncNotCancellableError(GitHubError):
 class GitHubSyncJobNotFoundError(GitHubError):
     def __init__(self, message: str = "GitHub synchronization job was not found.") -> None:
         super().__init__(message, status_code=404, code="GITHUB_SYNC_JOB_NOT_FOUND")
+
+
+class GitHubBlobTooLargeError(GitHubError):
+    def __init__(self, message: str = "GitHub blob exceeded maximum permitted byte limit.") -> None:
+        super().__init__(message, status_code=413, code="GITHUB_BLOB_TOO_LARGE")
+
+
+class GitHubSecretRedactionError(GitHubError):
+    def __init__(self, message: str = "Secret scanning or redaction failed closed.") -> None:
+        super().__init__(message, status_code=500, code="GITHUB_SECRET_REDACTION_FAILED")
