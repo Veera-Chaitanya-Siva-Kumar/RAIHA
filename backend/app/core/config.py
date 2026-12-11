@@ -1,0 +1,192 @@
+import os
+import sys
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+ENV_FILE = BACKEND_DIR / ".env"
+
+
+class Settings(BaseSettings):
+    """Application settings loaded strictly from environment variables / .env."""
+
+    model_config = SettingsConfigDict(
+        env_file=str(ENV_FILE),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_name: str = "RAIHA — The Arcane Intelligence Core API"
+    app_version: str = "0.3.0"
+    environment: Literal["development", "test", "staging", "production"] = "development"
+    debug: bool = False
+
+    database_url: str = Field(..., description="Primary PostgreSQL connection URL")
+    test_database_url: str | None = Field(
+        default=None, description="Separate PostgreSQL URL used for automated tests"
+    )
+
+    jwt_secret_key: str = Field(..., min_length=32)
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = Field(default=30, ge=5, le=1440)
+    refresh_token_expire_days: int = Field(default=7, ge=1, le=90)
+
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+
+    storage_backend: Literal["local"] = "local"
+    local_storage_dir: str = "./storage"
+    max_upload_size_bytes: int = Field(default=26_214_400, ge=1024)
+    allowed_extensions: str = (
+        ".pdf,.docx,.doc,.txt,.md,.csv,.xlsx,.fig,.json,.py,.ts,.tsx,.js"
+    )
+
+    # Server-side AI Core configuration (SecretStr prevents accidental serialization/logging)
+    openai_api_key: SecretStr | None = None
+    gemini_api_key: SecretStr | None = None
+    anthropic_api_key: SecretStr | None = None
+
+    ollama_enabled: bool = False
+    ollama_base_url: str = "http://127.0.0.1:11434"
+
+    ai_default_provider: str | None = None
+    ai_default_model: str | None = "gemini-3.6-flash"
+    ai_enable_fallback: bool = True
+    ai_request_timeout_seconds: float = Field(default=60.0, ge=1.0, le=300.0)
+    ai_max_transient_retries: int = Field(default=1, ge=0, le=3)
+    ai_rate_limit_requests_per_minute: int = Field(default=60, ge=1, le=6000)
+
+    # Document Intelligence Pipeline settings
+    ingestion_max_pdf_pages: int = Field(default=500, ge=1, le=5000)
+    ingestion_max_extracted_chars: int = Field(default=5_000_000, ge=1000, le=50_000_000)
+    ingestion_max_chunks_per_document: int = Field(default=5000, ge=10, le=50_000)
+    ingestion_chunk_size: int = Field(default=1000, ge=100, le=10_000)
+    ingestion_chunk_overlap: int = Field(default=150, ge=0, le=2000)
+    ingestion_job_max_attempts: int = Field(default=3, ge=1, le=10)
+    ingestion_job_lease_seconds: int = Field(default=120, ge=10, le=3600)
+    ingestion_worker_poll_interval_seconds: float = Field(default=2.0, ge=0.1, le=60.0)
+    ingestion_embedded_worker_enabled: bool | None = None
+
+    # Embeddings & Qdrant Vector Storage (disabled by default until explicitly enabled)
+    embedding_enabled: bool = False
+    embedding_provider: str = "gemini"
+    embedding_model: str = "gemini-embedding-001"
+    embedding_dimensions: int = Field(default=1536, ge=64, le=4096)
+    embedding_batch_size: int = Field(default=32, ge=1, le=256)
+    embedding_max_retries: int = Field(default=2, ge=0, le=5)
+    embedding_request_timeout_seconds: float = Field(default=60.0, ge=1.0, le=300.0)
+
+    qdrant_url: str = "http://127.0.0.1:6333"
+    qdrant_test_url: str | None = None
+    qdrant_api_key: SecretStr | None = None
+    qdrant_collection_prefix: str = "raiha_chunks"
+    qdrant_timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
+
+    # RAG Core Retrieval & Context Assembly settings
+    rag_default_top_k: int = Field(default=6, ge=1, le=20)
+    rag_max_retrieved_chunks: int = Field(default=12, ge=1, le=20)
+    rag_max_chunks_per_document: int = Field(default=4, ge=1, le=20)
+    rag_max_context_tokens: int = Field(default=4000, ge=256, le=100_000)
+    rag_min_similarity_score: float | None = Field(default=None, ge=-1.0, le=1.0)
+    rag_context_ordering: Literal["score_desc", "document_grouped"] = "document_grouped"
+
+    # RAG Reranking settings (disabled by default; local cross-encoder optional/lazy)
+    rag_reranking_enabled: bool = False
+    rag_reranker_provider: Literal["local", "baseline"] = "local"
+    rag_reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    rag_rerank_candidate_limit: int = Field(default=12, ge=1, le=20)
+    rag_rerank_final_limit: int = Field(default=6, ge=1, le=20)
+    rag_rerank_batch_size: int = Field(default=16, ge=1, le=64)
+    rag_rerank_min_score: float | None = None
+
+    @field_validator("jwt_secret_key")
+    @classmethod
+    def reject_placeholder_secret(cls, value: str) -> str:
+        if value.startswith("CHANGE_ME"):
+            raise ValueError(
+                "JWT_SECRET_KEY must be set to a secure random secret, not a placeholder."
+            )
+        return value
+
+    @field_validator(
+        "openai_api_key",
+        "gemini_api_key",
+        "anthropic_api_key",
+        "qdrant_api_key",
+        mode="before",
+    )
+    @classmethod
+    def empty_string_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator(
+        "ai_default_provider",
+        "ai_default_model",
+        "qdrant_test_url",
+        "rag_min_similarity_score",
+        "rag_rerank_min_score",
+        mode="before",
+    )
+    @classmethod
+    def normalize_optional_str(cls, value: object) -> object:
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped if stripped else None
+        return value
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def allowed_extension_set(self) -> set[str]:
+        return {
+            ext.strip().lower()
+            for ext in self.allowed_extensions.split(",")
+            if ext.strip()
+        }
+
+    @property
+    def resolved_storage_path(self) -> Path:
+        raw = Path(self.local_storage_dir)
+        return raw if raw.is_absolute() else (BACKEND_DIR / raw).resolve()
+
+    @property
+    def should_run_embedded_worker(self) -> bool:
+        """Auto-run an embedded background worker only in non-pytest development."""
+        if self.ingestion_embedded_worker_enabled is not None:
+            return bool(self.ingestion_embedded_worker_enabled)
+        if self.environment != "development":
+            return False
+        if os.environ.get("PYTEST_CURRENT_TEST") or "pytest" in sys.modules:
+            return False
+        return True
+
+
+def get_env_file_signature() -> tuple[int, int] | None:
+    """Return (mtime_ns, size) for backend/.env so edits invalidate cached Settings."""
+    try:
+        stat = ENV_FILE.stat()
+    except OSError:
+        return None
+    return (stat.st_mtime_ns, stat.st_size)
+
+
+@lru_cache(maxsize=2)
+def _get_cached_settings(_env_signature: tuple[int, int] | None) -> Settings:
+    return Settings(_env_file=ENV_FILE)
+
+
+def get_settings() -> Settings:
+    """Return cached Settings synchronized with backend/.env file updates."""
+    return _get_cached_settings(get_env_file_signature())
+
+
+get_settings.cache_clear = _get_cached_settings.cache_clear  # type: ignore[attr-defined]
+get_settings.cache_info = _get_cached_settings.cache_info  # type: ignore[attr-defined]
