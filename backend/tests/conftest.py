@@ -41,7 +41,8 @@ def clean_database(test_engine):
     with test_engine.begin() as conn:
         conn.execute(
             text(
-                "TRUNCATE TABLE vector_cleanup_tasks, document_chunks, document_extractions, document_processing_jobs, "
+                "TRUNCATE TABLE github_repositories, github_connections, github_oauth_states, "
+                "vector_cleanup_tasks, document_chunks, document_extractions, document_processing_jobs, "
                 "ai_usage_logs, documents, projects, refresh_tokens, users RESTART IDENTITY CASCADE"
             )
         )

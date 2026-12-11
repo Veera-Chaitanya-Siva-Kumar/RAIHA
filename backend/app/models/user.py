@@ -44,3 +44,15 @@ class User(Base):
     refresh_tokens = relationship(
         "RefreshToken", back_populates="user", cascade="all, delete-orphan"
     )
+    github_oauth_states = relationship(
+        "GitHubOAuthState", back_populates="user", cascade="all, delete-orphan"
+    )
+    github_connection = relationship(
+        "GitHubConnection",
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+    github_repositories = relationship(
+        "GitHubRepository", back_populates="owner", cascade="all, delete-orphan"
+    )

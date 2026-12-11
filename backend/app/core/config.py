@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -103,6 +103,18 @@ class Settings(BaseSettings):
     rag_rerank_batch_size: int = Field(default=16, ge=1, le=64)
     rag_rerank_min_score: float | None = None
 
+    # GitHub Intelligence — GitHub App User Authorization & Token Vault
+    github_app_client_id: str | None = None
+    github_app_client_secret: SecretStr | None = None
+    github_app_slug: str | None = None
+    github_app_callback_url: str = "http://127.0.0.1:8000/api/v1/github/oauth/callback"
+    github_frontend_redirect_url: str = "http://localhost:3000/github-analysis"
+    github_token_encryption_key: SecretStr | None = None
+    github_api_base_url: str = "https://api.github.com"
+    github_oauth_base_url: str = "https://github.com"
+    github_request_timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
+    github_oauth_state_ttl_seconds: int = Field(default=600, ge=60, le=3600)
+
     @field_validator("jwt_secret_key")
     @classmethod
     def reject_placeholder_secret(cls, value: str) -> str:
@@ -117,6 +129,8 @@ class Settings(BaseSettings):
         "gemini_api_key",
         "anthropic_api_key",
         "qdrant_api_key",
+        "github_app_client_secret",
+        "github_token_encryption_key",
         mode="before",
     )
     @classmethod
@@ -131,6 +145,8 @@ class Settings(BaseSettings):
         "qdrant_test_url",
         "rag_min_similarity_score",
         "rag_rerank_min_score",
+        "github_app_client_id",
+        "github_app_slug",
         mode="before",
     )
     @classmethod
@@ -139,6 +155,32 @@ class Settings(BaseSettings):
             stripped = value.strip()
             return stripped if stripped else None
         return value
+
+    @model_validator(mode="after")
+    def validate_github_security_settings(self) -> "Settings":
+        for label, url in (
+            ("GITHUB_API_BASE_URL", self.github_api_base_url),
+            ("GITHUB_OAUTH_BASE_URL", self.github_oauth_base_url),
+        ):
+            if not url.strip().lower().startswith("https://"):
+                raise ValueError(f"{label} must use HTTPS.")
+
+        if self.github_token_encryption_key is not None:
+            import hashlib
+
+            from app.github.vault import parse_encryption_keyring
+
+            raw_vault_key = self.github_token_encryption_key.get_secret_value()
+            keyring = parse_encryption_keyring(raw_vault_key)
+            jwt_digest = hashlib.sha256(self.jwt_secret_key.encode("utf-8")).digest()
+            jwt_bytes = self.jwt_secret_key.encode("utf-8")
+            for key_bytes in keyring.values():
+                if key_bytes == jwt_digest or key_bytes == jwt_bytes[:32]:
+                    raise ValueError(
+                        "GITHUB_TOKEN_ENCRYPTION_KEY must be distinct from JWT_SECRET_KEY."
+                    )
+
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -16,6 +16,7 @@ email-validator>=2.2.0,<3.0.0
 # Security & Authentication
 PyJWT>=2.10.0,<3.0.0
 pwdlib[argon2]>=0.2.1,<1.0.0
+cryptography>=44.0.0,<52.0.0
 
 # AI Core Provider SDKs
 openai>=1.58.0,<3.0.0

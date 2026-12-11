@@ -1,5 +1,6 @@
 from app.models.ai_usage import AIUsageLog
 from app.models.document import Document
+from app.models.github import GitHubConnection, GitHubOAuthState, GitHubRepository
 from app.models.ingestion import (
     DocumentChunk,
     DocumentExtraction,
@@ -20,4 +21,7 @@ __all__ = [
     "DocumentExtraction",
     "DocumentChunk",
     "VectorCleanupTask",
+    "GitHubOAuthState",
+    "GitHubConnection",
+    "GitHubRepository",
 ]

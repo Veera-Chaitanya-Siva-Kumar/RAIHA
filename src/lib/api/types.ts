@@ -244,3 +244,68 @@ export interface RagAnswerResponse {
   budget: ApiContextBudgetReport;
   reranking: ApiRerankingReport | null;
 }
+
+export interface ApiGitHubOAuthStartResponse {
+  authorize_url: string;
+  expires_at: string;
+  auth_provider: string;
+}
+
+export interface ApiGitHubConnection {
+  connected: boolean;
+  github_username: string | null;
+  github_user_id: number | null;
+  avatar_url: string | null;
+  auth_provider: string | null;
+  installation_id: number | null;
+  permissions: Record<string, unknown>;
+  connected_at: string | null;
+  token_expires_at: string | null;
+  reconnect_required: boolean;
+  app_install_url: string | null;
+}
+
+export interface ApiGitHubRemoteRepositoryItem {
+  github_repo_id: number;
+  full_name: string;
+  owner_login: string;
+  name: string;
+  description: string | null;
+  html_url: string;
+  default_branch: string;
+  is_private: boolean;
+  primary_language: string | null;
+  visibility: string;
+  already_imported: boolean;
+}
+
+export interface ApiGitHubRemoteRepositoryListResponse {
+  items: ApiGitHubRemoteRepositoryItem[];
+  page: number;
+  per_page: number;
+  total: number;
+  has_next: boolean;
+  installation_count: number;
+}
+
+export interface ApiGitHubRepository {
+  id: string;
+  github_repo_id: number;
+  full_name: string;
+  owner_login: string;
+  name: string;
+  description: string | null;
+  html_url: string;
+  default_branch: string;
+  is_private: boolean;
+  primary_language: string | null;
+  visibility: string;
+  is_accessible: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ApiGitHubRepositoryListResponse {
+  items: ApiGitHubRepository[];
+  total: number;
+}

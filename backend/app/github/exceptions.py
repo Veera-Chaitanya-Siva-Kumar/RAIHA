@@ -1,0 +1,98 @@
+"""Typed domain exceptions for RAIHA GitHub Intelligence (never expose credentials)."""
+
+from __future__ import annotations
+
+
+class GitHubError(Exception):
+    """Base error for GitHub Intelligence operations."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = 500,
+        code: str = "GITHUB_ERROR",
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+        self.code = code
+
+
+class GitHubIntegrationNotConfiguredError(GitHubError):
+    def __init__(self, message: str = "GitHub App integration is not configured on the server.") -> None:
+        super().__init__(message, status_code=503, code="GITHUB_NOT_CONFIGURED")
+
+
+class GitHubVaultError(GitHubError):
+    def __init__(
+        self,
+        message: str = "GitHub token vault encryption or decryption failed.",
+        *,
+        status_code: int = 500,
+    ) -> None:
+        super().__init__(message, status_code=status_code, code="GITHUB_VAULT_ERROR")
+
+
+class GitHubOAuthStateError(GitHubError):
+    def __init__(
+        self,
+        message: str = "Invalid or expired GitHub authorization state.",
+        *,
+        reason: str = "invalid_state",
+    ) -> None:
+        super().__init__(message, status_code=400, code="GITHUB_OAUTH_STATE_INVALID")
+        self.reason = reason
+
+
+class GitHubNotConnectedError(GitHubError):
+    def __init__(self, message: str = "No active GitHub account is connected.") -> None:
+        super().__init__(message, status_code=409, code="GITHUB_NOT_CONNECTED")
+
+
+class GitHubReconnectRequiredError(GitHubError):
+    def __init__(
+        self,
+        message: str = "GitHub authorization has expired or been revoked. Please reconnect GitHub.",
+    ) -> None:
+        super().__init__(message, status_code=401, code="GITHUB_RECONNECT_REQUIRED")
+
+
+class GitHubRateLimitError(GitHubError):
+    def __init__(
+        self,
+        message: str = "GitHub API rate limit exceeded. Please wait briefly and try again.",
+        *,
+        retry_after_seconds: int | None = None,
+    ) -> None:
+        super().__init__(message, status_code=429, code="GITHUB_RATE_LIMITED")
+        self.retry_after_seconds = retry_after_seconds
+
+
+class GitHubUpstreamError(GitHubError):
+    def __init__(
+        self,
+        message: str = "GitHub service returned an upstream error.",
+        *,
+        status_code: int = 502,
+        code: str = "GITHUB_UPSTREAM_ERROR",
+    ) -> None:
+        super().__init__(message, status_code=status_code, code=code)
+
+
+class GitHubPermissionError(GitHubError):
+    def __init__(
+        self,
+        message: str = "GitHub authorization lacks permission to access this resource.",
+    ) -> None:
+        super().__init__(message, status_code=403, code="GITHUB_FORBIDDEN")
+
+
+class GitHubResourceNotFoundError(GitHubError):
+    def __init__(self, message: str = "Requested GitHub repository was not found.") -> None:
+        super().__init__(message, status_code=404, code="GITHUB_NOT_FOUND")
+
+
+class GitHubDuplicateRepositoryError(GitHubError):
+    def __init__(self, message: str = "This GitHub repository is already registered.") -> None:
+        super().__init__(message, status_code=409, code="GITHUB_DUPLICATE_REPOSITORY")
