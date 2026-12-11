@@ -16,6 +16,8 @@ from app.core.config import get_settings
 from app.github.cleanup import GitHubBlobCleanupManager
 from app.github.client import GitHubRemoteRepoRecord, redact_github_secrets
 from app.github.exceptions import (
+    GitHubAlreadyClassifiedError,
+    GitHubClassificationRequiresSourcesError,
     GitHubDuplicateSyncJobError,
     GitHubNotConnectedError,
     GitHubReconnectRequiredError,
@@ -25,6 +27,7 @@ from app.github.exceptions import (
 from app.models.github import (
     GitHubConnection,
     GitHubRepository,
+    GitHubRepositoryClassificationRun,
     GitHubRepositoryFile,
     GitHubRepositorySync,
     GitHubSyncJob,
@@ -129,7 +132,7 @@ class GitHubSyncJobManager:
         if repo.active_sync_id is not None or repo.last_synced_commit_sha or repo.sync_summary:
             if repo.sync_summary.get("is_partial"):
                 return "partially_completed"
-            if repo.intelligence_level == "sources_redacted":
+            if repo.intelligence_level in ("sources_redacted", "classified"):
                 return "sources_retrieved"
             if repo.intelligence_level == "tree_only" or repo.last_synced_commit_sha:
                 return "tree_discovered"
@@ -241,6 +244,15 @@ class GitHubSyncJobManager:
         job_scope: str = "source_retrieval",
         max_attempts: int | None = None,
     ) -> GitHubSyncJob:
+        if job_scope == "source_classification":
+            return self.enqueue_classification_job(
+                db,
+                repository=repository,
+                owner_id=owner_id,
+                force=(sync_mode == "force_full"),
+                max_attempts=max_attempts,
+            )
+
         if not repository.is_accessible:
             raise GitHubRepositoryNotAccessibleError()
 
@@ -264,6 +276,70 @@ class GitHubSyncJobManager:
             owner_id=owner_id,
             job_scope=job_scope,
             sync_mode=sync_mode,
+            status="queued",
+            progress_phase="queued",
+            attempt_count=0,
+            max_attempts=max_attempts or settings.github_sync_job_max_attempts,
+        )
+        repository.sync_status = "queued"
+        repository.last_sync_error_code = None
+        db.add(job)
+
+        try:
+            db.commit()
+            db.refresh(job)
+        except IntegrityError as exc:
+            db.rollback()
+            if self.get_active_job_for_repository(db, repository.id) is not None:
+                raise GitHubDuplicateSyncJobError() from exc
+            raise
+        return job
+
+    def enqueue_classification_job(
+        self,
+        db: Session,
+        *,
+        repository: GitHubRepository,
+        owner_id: uuid.UUID,
+        force: bool = False,
+        max_attempts: int | None = None,
+    ) -> GitHubSyncJob:
+        existing = self.get_active_job_for_repository(db, repository.id)
+        if existing is not None:
+            raise GitHubDuplicateSyncJobError()
+
+        if repository.active_sync_id is None:
+            raise GitHubClassificationRequiresSourcesError()
+        active_sync = db.get(GitHubRepositorySync, repository.active_sync_id)
+        if (
+            active_sync is None
+            or active_sync.repository_id != repository.id
+            or active_sync.owner_id != owner_id
+            or active_sync.sync_scope == "tree_discovery"
+        ):
+            raise GitHubClassificationRequiresSourcesError()
+
+        settings = get_settings()
+        if not force:
+            completed_active = db.scalar(
+                select(GitHubRepositoryClassificationRun).where(
+                    GitHubRepositoryClassificationRun.sync_id == active_sync.id,
+                    GitHubRepositoryClassificationRun.repository_id == repository.id,
+                    GitHubRepositoryClassificationRun.owner_id == owner_id,
+                    GitHubRepositoryClassificationRun.is_active.is_(True),
+                    GitHubRepositoryClassificationRun.status == "completed",
+                    GitHubRepositoryClassificationRun.classifier_version
+                    == settings.github_sync_classifier_version,
+                )
+            )
+            if completed_active is not None:
+                raise GitHubAlreadyClassifiedError()
+
+        job = GitHubSyncJob(
+            repository_id=repository.id,
+            owner_id=owner_id,
+            job_scope="source_classification",
+            sync_mode="force_full" if force else "auto",
             status="queued",
             progress_phase="queued",
             attempt_count=0,
@@ -386,7 +462,21 @@ class GitHubSyncJobManager:
                     "Worker lease expired and maximum retry attempts were exhausted."
                 )
                 if repo is not None:
-                    repo.sync_status = "failed"
+                    if job.job_scope == "source_classification" and repo.active_sync_id is not None:
+                        stale_cls = db.scalar(
+                            select(GitHubRepositoryClassificationRun).where(
+                                GitHubRepositoryClassificationRun.sync_id == repo.active_sync_id,
+                                GitHubRepositoryClassificationRun.status == "staging",
+                            )
+                        )
+                        if stale_cls is not None:
+                            stale_cls.status = "failed"
+                            stale_cls.is_active = False
+                            stale_cls.error_code = "MAX_RETRIES_EXCEEDED"
+                            stale_cls.completed_at = current
+                        repo.sync_status = self._restored_idle_repo_status(repo)
+                    else:
+                        repo.sync_status = "failed"
                     repo.last_sync_error_code = job.error_code
             recovered += 1
 
@@ -637,6 +727,7 @@ class GitHubSyncJobManager:
         remote_repo: GitHubRemoteRepoRecord,
         discovery: TreeDiscoveryResult,
         staging_sync_id: uuid.UUID | None = None,
+        keep_job_active: bool = False,
     ) -> GitHubSyncJob | None:
         job = db.scalar(
             select(GitHubSyncJob)
@@ -816,14 +907,17 @@ class GitHubSyncJobManager:
         repo.last_sync_error_code = None
         repo.sync_summary = dict(discovery.sync_summary)
 
-        job.status = sync_status_val
-        job.progress_phase = "completed"
-        job.completed_at = now
-        job.worker_id = None
-        job.locked_until = None
-        job.heartbeat_at = None
-        job.error_code = None
-        job.error_message = None
+        if keep_job_active:
+            job.progress_phase = "sources_retrieved"
+        else:
+            job.status = sync_status_val
+            job.progress_phase = "completed"
+            job.completed_at = now
+            job.worker_id = None
+            job.locked_until = None
+            job.heartbeat_at = None
+            job.error_code = None
+            job.error_message = None
 
         db.commit()
         db.refresh(job)

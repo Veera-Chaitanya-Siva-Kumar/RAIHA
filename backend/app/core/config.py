@@ -142,6 +142,14 @@ class Settings(BaseSettings):
         default=3600, ge=60, le=86_400
     )
 
+    # GitHub Intelligence Milestone 2 — Stage 2C Source Classification
+    github_sync_classifier_version: str = "2c.1.0"
+    github_sync_classify_header_bytes: int = Field(default=8192, ge=512, le=65_536)
+    github_sync_classify_manifest_max_bytes: int = Field(
+        default=131_072, ge=4096, le=1_048_576
+    )
+    github_sync_classify_batch_size: int = Field(default=200, ge=10, le=1000)
+
     @field_validator("jwt_secret_key")
     @classmethod
     def reject_placeholder_secret(cls, value: str) -> str:

@@ -24,6 +24,10 @@ class StorageBackend(Protocol):
         """Return True iff storage_key exists as a file and matches expected SHA-256."""
         ...
 
+    def read_bytes_bounded(self, storage_key: str, max_bytes: int) -> bytes:
+        """Safely read at most max_bytes from a validated storage object."""
+        ...
+
     def open_path(self, storage_key: str) -> Path:
         """Resolve a safe readable path for streaming downloads."""
         ...
@@ -106,6 +110,18 @@ class LocalStorageBackend:
         if not target.is_file():
             raise StorageError("Stored file could not be located.")
         return target
+
+    def read_bytes_bounded(self, storage_key: str, max_bytes: int) -> bytes:
+        if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes <= 0:
+            raise StorageError("max_bytes must be a positive integer.")
+        target = self._safe_resolve(storage_key)
+        if not target.is_file():
+            raise StorageError("Stored file could not be located.")
+        try:
+            with open(target, "rb") as handle:
+                return handle.read(max_bytes)
+        except OSError as exc:
+            raise StorageError("Failed to read file from local storage.") from exc
 
     def delete(self, storage_key: str) -> None:
         target = self._safe_resolve(storage_key)

@@ -41,7 +41,12 @@ from app.github.job_manager import (
 )
 from app.github.secret_scanner import IsolatedSecretScannerExecutor
 from app.github.service import GitHubIntegrationService
-from app.models.github import GitHubRepository, GitHubRepositoryFile, GitHubSyncJob
+from app.models.github import (
+    GitHubRepository,
+    GitHubRepositoryFile,
+    GitHubRepositorySync,
+    GitHubSyncJob,
+)
 from app.services.storage_service import LocalStorageBackend, StorageError
 
 logger = logging.getLogger("raiha.github.sync")
@@ -174,6 +179,7 @@ class GitHubRepositorySyncService:
         job_manager: GitHubSyncJobManager | None = None,
         storage: LocalStorageBackend | None = None,
         scanner: IsolatedSecretScannerExecutor | None = None,
+        classification_service: Any | None = None,
         settings: Settings | None = None,
     ) -> None:
         self.settings = settings or get_settings()
@@ -183,6 +189,18 @@ class GitHubRepositorySyncService:
         self.job_manager = job_manager or GitHubSyncJobManager()
         self.storage = storage or LocalStorageBackend(self.settings.resolved_storage_path)
         self._scanner = scanner
+        self._classification_service = classification_service
+
+    def _get_classification_service(self):
+        if self._classification_service is None:
+            from app.github.classification_service import RepositoryClassificationService
+
+            self._classification_service = RepositoryClassificationService(
+                job_manager=self.job_manager,
+                storage=self.storage,
+                settings=self.settings,
+            )
+        return self._classification_service
 
     def _get_scanner(self) -> IsolatedSecretScannerExecutor:
         if self._scanner is None:
@@ -313,6 +331,41 @@ class GitHubRepositorySyncService:
             pinned_branch = existing_staging.branch if existing_staging else None
             pinned_commit_sha = existing_staging.commit_sha if existing_staging else None
             pinned_tree_sha = existing_staging.tree_sha if existing_staging else None
+            existing_pipeline_sync = (
+                db.scalar(
+                    select(GitHubRepositorySync).where(
+                        GitHubRepositorySync.job_id == job_id,
+                        GitHubRepositorySync.status.in_(("completed", "partially_completed")),
+                    )
+                )
+                if job_scope == "full_pipeline"
+                else None
+            )
+            resumable_pipeline_sync_id = (
+                existing_pipeline_sync.id
+                if existing_pipeline_sync is not None and active_sync_id == existing_pipeline_sync.id
+                else None
+            )
+
+        # Classification-only dispatch BEFORE GitHub client access (zero GitHub HTTP requests)
+        if job_scope == "source_classification":
+            return await asyncio.to_thread(
+                self._get_classification_service().execute_classification_job,
+                session_factory=session_factory,
+                job_id=job_id,
+                worker_id=worker_id,
+            )
+
+        # Resume Stage 2C directly if a crashed full_pipeline job already activated Stage 2B
+        if job_scope == "full_pipeline" and resumable_pipeline_sync_id is not None:
+            return await asyncio.to_thread(
+                self._get_classification_service().execute_classification_job,
+                session_factory=session_factory,
+                job_id=job_id,
+                worker_id=worker_id,
+                pinned_sync_id=resumable_pipeline_sync_id,
+                preserve_active_source_on_failure=True,
+            )
 
         client = self.github_service.client
 
@@ -329,6 +382,7 @@ class GitHubRepositorySyncService:
             if cancelled:
                 raise _CancelledSyncError()
 
+        activated_pipeline_sync_id: uuid.UUID | None = None
         try:
             _checkpoint("fetching_metadata", 0, 2)
             remote_repo: GitHubRemoteRepoRecord = (
@@ -427,14 +481,23 @@ class GitHubRepositorySyncService:
                     sync_summary=summary,
                 )
                 with session_factory() as db:
-                    return self.job_manager.finalize_sync_success(
+                    finalized = self.job_manager.finalize_sync_success(
                         db,
                         job_id=job_id,
                         worker_id=worker_id,
                         remote_repo=remote_repo,
                         discovery=discovery,
                         staging_sync_id=staging_sync_id,
+                        keep_job_active=(job_scope == "full_pipeline"),
                     )
+                if job_scope == "full_pipeline" and staging_sync_id is not None:
+                    return await self._run_pipeline_classification(
+                        session_factory=session_factory,
+                        job_id=job_id,
+                        worker_id=worker_id,
+                        pinned_sync_id=staging_sync_id,
+                    )
+                return finalized
 
             assert target_tree_sha is not None
             assert target_commit_sha is not None
@@ -1023,14 +1086,19 @@ class GitHubRepositorySyncService:
             )
 
             with session_factory() as db:
-                return self.job_manager.finalize_sync_success(
+                finalized = self.job_manager.finalize_sync_success(
                     db,
                     job_id=job_id,
                     worker_id=worker_id,
                     remote_repo=remote_repo,
                     discovery=discovery,
                     staging_sync_id=staging_sync_id,
+                    keep_job_active=(job_scope == "full_pipeline"),
                 )
+            if job_scope == "full_pipeline":
+                activated_pipeline_sync_id = staging_sync_id
+            else:
+                return finalized
 
         except _CancelledSyncError:
             with session_factory() as db:
@@ -1107,6 +1175,49 @@ class GitHubRepositorySyncService:
                     error_code="GITHUB_SYNC_UNEXPECTED_ERROR",
                     error_message="Unexpected internal failure during GitHub repository synchronization.",
                     target_repo_status="failed",
+                )
+
+        if activated_pipeline_sync_id is not None:
+            return await self._run_pipeline_classification(
+                session_factory=session_factory,
+                job_id=job_id,
+                worker_id=worker_id,
+                pinned_sync_id=activated_pipeline_sync_id,
+            )
+        return None
+
+    async def _run_pipeline_classification(
+        self,
+        *,
+        session_factory: sessionmaker[Session],
+        job_id: uuid.UUID,
+        worker_id: str,
+        pinned_sync_id: uuid.UUID,
+    ) -> GitHubSyncJob | None:
+        cls_service = self._get_classification_service()
+        try:
+            return await asyncio.to_thread(
+                cls_service.execute_classification_job,
+                session_factory=session_factory,
+                job_id=job_id,
+                worker_id=worker_id,
+                pinned_sync_id=pinned_sync_id,
+                preserve_active_source_on_failure=True,
+            )
+        except Exception as exc:
+            logger.warning(
+                "GitHub full_pipeline classification phase failed on job %s: %s",
+                job_id,
+                redact_github_secrets(type(exc).__name__),
+            )
+            with session_factory() as db:
+                return cls_service._record_classification_failure_preserving_snapshot(
+                    db,
+                    job_id=job_id,
+                    worker_id=worker_id,
+                    error_code="GITHUB_CLASSIFICATION_FAILED",
+                    error_message="Repository source classification failed; active source snapshot preserved.",
+                    preserve_snapshot=True,
                 )
 
     async def _bfs_walk_tree(

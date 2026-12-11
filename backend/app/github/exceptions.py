@@ -138,3 +138,33 @@ class GitHubBlobTooLargeError(GitHubError):
 class GitHubSecretRedactionError(GitHubError):
     def __init__(self, message: str = "Secret scanning or redaction failed closed.") -> None:
         super().__init__(message, status_code=500, code="GITHUB_SECRET_REDACTION_FAILED")
+
+
+class GitHubClassificationRequiresSourcesError(GitHubError):
+    def __init__(
+        self,
+        message: str = (
+            "Repository classification requires an active Stage 2B source snapshot "
+            "(GITHUB_CLASSIFICATION_REQUIRES_SOURCES)."
+        ),
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=409,
+            code="GITHUB_CLASSIFICATION_REQUIRES_SOURCES",
+        )
+
+
+class GitHubAlreadyClassifiedError(GitHubError):
+    def __init__(
+        self,
+        message: str = (
+            "Active snapshot is already classified for this classifier version "
+            "(GITHUB_ALREADY_CLASSIFIED). Set force=true to reclassify."
+        ),
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=409,
+            code="GITHUB_ALREADY_CLASSIFIED",
+        )

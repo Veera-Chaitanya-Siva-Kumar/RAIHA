@@ -5,7 +5,9 @@ from app.models.github import (
     GitHubConnection,
     GitHubOAuthState,
     GitHubRepository,
+    GitHubRepositoryClassificationRun,
     GitHubRepositoryFile,
+    GitHubRepositoryFileClassification,
     GitHubRepositorySync,
     GitHubSyncJob,
 )
@@ -35,5 +37,7 @@ __all__ = [
     "GitHubSyncJob",
     "GitHubRepositorySync",
     "GitHubRepositoryFile",
+    "GitHubRepositoryClassificationRun",
+    "GitHubRepositoryFileClassification",
     "GitHubBlobCleanupTask",
 ]

@@ -109,7 +109,16 @@ class GitHubRepositoryListResponse(BaseModel):
 
 class GitHubSyncTriggerRequest(BaseModel):
     mode: Literal["auto", "incremental", "force_full"] = "auto"
-    scope: Literal["source_retrieval", "tree_discovery"] = "source_retrieval"
+    scope: Literal[
+        "source_retrieval",
+        "tree_discovery",
+        "source_classification",
+        "full_pipeline",
+    ] = "source_retrieval"
+
+
+class GitHubClassifyTriggerRequest(BaseModel):
+    force: bool = False
 
 
 class GitHubSyncJobResponse(BaseModel):
@@ -187,3 +196,52 @@ class GitHubRepositorySyncHistoryItem(BaseModel):
 class GitHubSyncHistoryListResponse(BaseModel):
     items: list[GitHubRepositorySyncHistoryItem]
     total: int
+
+
+class GitHubLanguageBreakdownItem(BaseModel):
+    language: str
+    files_count: int
+    bytes: int
+    percentage: float
+
+
+class GitHubTechSignalItem(BaseModel):
+    name: str
+    category: str
+    confidence: str
+    evidence_count: int
+
+
+class GitHubRepositoryClassificationResponse(BaseModel):
+    classified: bool
+    repository_id: uuid.UUID
+    sync_id: uuid.UUID | None = None
+    commit_sha: str | None = None
+    classifier_version: str | None = None
+    status: str = "not_classified"
+    primary_language: str | None = None
+    byte_metric_basis: str = "sanitized_utf8_bytes"
+    sanitized_bytes_classified: int = 0
+    language_breakdown: list[GitHubLanguageBreakdownItem] = Field(default_factory=list)
+    category_breakdown: dict[str, int] = Field(default_factory=dict)
+    detected_frameworks: list[GitHubTechSignalItem] = Field(default_factory=list)
+    detected_runtimes: list[GitHubTechSignalItem] = Field(default_factory=list)
+    detected_build_tools: list[GitHubTechSignalItem] = Field(default_factory=list)
+    detected_ci_infra: list[GitHubTechSignalItem] = Field(default_factory=list)
+    total_files_evaluated: int = 0
+    classified_files_count: int = 0
+    metadata_only_files_count: int = 0
+    deliberately_skipped_count: int = 0
+    blocked_or_quarantined_count: int = 0
+    failed_or_unclassified_count: int = 0
+    ambiguous_files_count: int = 0
+    source_files_count: int = 0
+    test_files_count: int = 0
+    config_files_count: int = 0
+    infra_files_count: int = 0
+    doc_files_count: int = 0
+    build_files_count: int = 0
+    manifest_files_count: int = 0
+    generated_files_count: int = 0
+    partial_reasons: list[str] = Field(default_factory=list)
+    classified_at: datetime | None = None

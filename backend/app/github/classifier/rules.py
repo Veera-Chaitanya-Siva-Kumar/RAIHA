@@ -1,0 +1,238 @@
+"""Curated deterministic rule tables for Stage 2C classification."""
+
+from __future__ import annotations
+
+EXACT_FILENAME_LANGUAGES: dict[str, str] = {
+    "dockerfile": "Dockerfile",
+    "containerfile": "Dockerfile",
+    "makefile": "Makefile",
+    "gnumakefile": "Makefile",
+    "cmakelists.txt": "CMake",
+    "jenkinsfile": "Groovy",
+    "gemfile": "Ruby",
+    "rakefile": "Ruby",
+    "podfile": "Ruby",
+    "fastfile": "Ruby",
+    "vagrantfile": "Ruby",
+    "brewfile": "Ruby",
+    "justfile": "Shell",
+    "gradlew": "Shell",
+}
+
+EXTENSION_LANGUAGES: dict[str, str] = {
+    ".py": "Python",
+    ".pyi": "Python",
+    ".pyw": "Python",
+    ".js": "JavaScript",
+    ".mjs": "JavaScript",
+    ".cjs": "JavaScript",
+    ".jsx": "JavaScript",
+    ".ts": "TypeScript",
+    ".mts": "TypeScript",
+    ".cts": "TypeScript",
+    ".tsx": "TypeScript",
+    ".java": "Java",
+    ".kt": "Kotlin",
+    ".kts": "Kotlin",
+    ".go": "Go",
+    ".rs": "Rust",
+    ".c": "C",
+    ".cpp": "C++",
+    ".cc": "C++",
+    ".cxx": "C++",
+    ".hpp": "C++",
+    ".hh": "C++",
+    ".hxx": "C++",
+    ".cs": "C#",
+    ".php": "PHP",
+    ".phtml": "PHP",
+    ".rb": "Ruby",
+    ".erb": "Ruby",
+    ".swift": "Swift",
+    ".mm": "Objective-C",
+    ".dart": "Dart",
+    ".scala": "Scala",
+    ".sc": "Scala",
+    ".sh": "Shell",
+    ".bash": "Shell",
+    ".zsh": "Shell",
+    ".ksh": "Shell",
+    ".ps1": "PowerShell",
+    ".psm1": "PowerShell",
+    ".psd1": "PowerShell",
+    ".sql": "SQL",
+    ".html": "HTML",
+    ".htm": "HTML",
+    ".css": "CSS",
+    ".scss": "SCSS",
+    ".sass": "SCSS",
+    ".vue": "Vue",
+    ".svelte": "Svelte",
+    ".md": "Markdown",
+    ".mdx": "Markdown",
+    ".markdown": "Markdown",
+    ".json": "JSON",
+    ".jsonc": "JSON",
+    ".jsonl": "JSON",
+    ".yaml": "YAML",
+    ".yml": "YAML",
+    ".toml": "TOML",
+    ".xml": "XML",
+    ".xsd": "XML",
+    ".xsl": "XML",
+    ".csproj": "XML",
+    ".vbproj": "XML",
+    ".props": "XML",
+    ".targets": "XML",
+    ".tf": "Terraform/HCL",
+    ".tfvars": "Terraform/HCL",
+    ".hcl": "Terraform/HCL",
+    ".prisma": "Prisma",
+    ".proto": "Protocol Buffers",
+    ".graphql": "GraphQL",
+    ".gql": "GraphQL",
+}
+
+AMBIGUOUS_EXTENSIONS = frozenset({".h", ".m", ".pl"})
+
+SHEBANG_EXECUTABLES: dict[str, str] = {
+    "python": "Python",
+    "python3": "Python",
+    "python2": "Python",
+    "node": "JavaScript",
+    "nodejs": "JavaScript",
+    "deno": "JavaScript",
+    "bun": "JavaScript",
+    "ts-node": "TypeScript",
+    "tsx": "TypeScript",
+    "bash": "Shell",
+    "sh": "Shell",
+    "zsh": "Shell",
+    "dash": "Shell",
+    "ash": "Shell",
+    "ksh": "Shell",
+    "pwsh": "PowerShell",
+    "powershell": "PowerShell",
+    "ruby": "Ruby",
+    "php": "PHP",
+    "perl": "Perl",
+}
+
+NON_SOURCE_PRIMARY_FALLBACK_CATEGORIES = frozenset(
+    {"test", "infrastructure", "manifest", "build", "config", "data_schema"}
+)
+
+# Curated allowlisted framework / library / build / runtime maps
+NPM_PACKAGE_FRAMEWORKS: dict[str, str] = {
+    "next": "Next.js",
+    "react": "React",
+    "react-dom": "React",
+    "vue": "Vue.js",
+    "nuxt": "Nuxt",
+    "@sveltejs/kit": "SvelteKit",
+    "svelte": "Svelte",
+    "@angular/core": "Angular",
+    "express": "Express",
+    "fastify": "Fastify",
+    "@nestjs/core": "NestJS",
+    "hono": "Hono",
+    "tailwindcss": "Tailwind CSS",
+    "prisma": "Prisma",
+    "@prisma/client": "Prisma",
+    "drizzle-orm": "Drizzle ORM",
+    "lucide-react": "Lucide",
+    "recharts": "Recharts",
+    "framer-motion": "Framer Motion",
+}
+
+NPM_PACKAGE_BUILD_TOOLS: dict[str, str] = {
+    "typescript": "TypeScript Compiler",
+    "vite": "Vite",
+    "webpack": "Webpack",
+    "esbuild": "esbuild",
+    "turbopack": "Turbopack",
+    "rollup": "Rollup",
+    "vitest": "Vitest",
+    "jest": "Jest",
+    "@playwright/test": "Playwright",
+    "eslint": "ESLint",
+    "prettier": "Prettier",
+}
+
+PYTHON_PACKAGE_FRAMEWORKS: dict[str, str] = {
+    "fastapi": "FastAPI",
+    "django": "Django",
+    "flask": "Flask",
+    "starlette": "Starlette",
+    "sqlalchemy": "SQLAlchemy",
+    "alembic": "Alembic",
+    "pydantic": "Pydantic",
+    "pydantic-settings": "Pydantic Settings",
+    "celery": "Celery",
+    "httpx": "HTTPX",
+    "qdrant-client": "Qdrant Client",
+    "langchain": "LangChain",
+    "langgraph": "LangGraph",
+    "openai": "OpenAI SDK",
+    "google-genai": "Google GenAI SDK",
+    "anthropic": "Anthropic SDK",
+}
+
+PYTHON_PACKAGE_BUILD_TOOLS: dict[str, str] = {
+    "pytest": "pytest",
+    "ruff": "Ruff",
+    "mypy": "mypy",
+    "poetry": "Poetry",
+    "poetry-core": "Poetry",
+    "setuptools": "Setuptools",
+    "hatchling": "Hatch",
+    "flit-core": "Flit",
+    "uvicorn": "Uvicorn",
+    "gunicorn": "Gunicorn",
+}
+
+GO_MODULE_FRAMEWORKS: dict[str, str] = {
+    "github.com/gin-gonic/gin": "Gin",
+    "github.com/gofiber/fiber": "Fiber",
+    "github.com/labstack/echo": "Echo",
+    "github.com/go-chi/chi": "Chi",
+    "google.golang.org/grpc": "gRPC",
+    "gorm.io/gorm": "GORM",
+}
+
+RUST_CRATE_FRAMEWORKS: dict[str, str] = {
+    "actix-web": "Actix Web",
+    "axum": "Axum",
+    "rocket": "Rocket",
+    "tokio": "Tokio",
+    "serde": "Serde",
+    "sqlx": "SQLx",
+    "diesel": "Diesel",
+    "tonic": "Tonic",
+}
+
+COMPOSER_PACKAGE_FRAMEWORKS: dict[str, str] = {
+    "laravel/framework": "Laravel",
+    "symfony/framework-bundle": "Symfony",
+    "slim/slim": "Slim",
+}
+
+RUBY_GEM_FRAMEWORKS: dict[str, str] = {
+    "rails": "Ruby on Rails",
+    "sinatra": "Sinatra",
+    "sidekiq": "Sidekiq",
+    "rspec": "RSpec",
+}
+
+COMPOSE_IMAGE_SERVICES: dict[str, str] = {
+    "postgres": "PostgreSQL",
+    "pgvector": "PostgreSQL",
+    "redis": "Redis",
+    "qdrant": "Qdrant",
+    "mysql": "MySQL",
+    "mariadb": "MariaDB",
+    "mongo": "MongoDB",
+    "nginx": "Nginx",
+    "rabbitmq": "RabbitMQ",
+    "kafka": "Kafka",
+}

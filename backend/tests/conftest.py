@@ -41,7 +41,9 @@ def clean_database(test_engine):
     with test_engine.begin() as conn:
         conn.execute(
             text(
-                "TRUNCATE TABLE github_blob_cleanup_tasks, github_repository_files, "
+                "TRUNCATE TABLE github_repository_file_classifications, "
+                "github_repository_classification_runs, "
+                "github_blob_cleanup_tasks, github_repository_files, "
                 "github_repository_syncs, github_sync_jobs, github_repositories, "
                 "github_connections, github_oauth_states, "
                 "vector_cleanup_tasks, document_chunks, document_extractions, document_processing_jobs, "

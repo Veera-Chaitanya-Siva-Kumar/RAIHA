@@ -9,7 +9,16 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "AsyncGitHubClient": ("app.github.client", "AsyncGitHubClient"),
     "redact_github_secrets": ("app.github.client", "redact_github_secrets"),
     "GitHubBlobCleanupManager": ("app.github.cleanup", "GitHubBlobCleanupManager"),
+    "RepositoryClassificationService": (
+        "app.github.classification_service",
+        "RepositoryClassificationService",
+    ),
+    "GitHubAlreadyClassifiedError": ("app.github.exceptions", "GitHubAlreadyClassifiedError"),
     "GitHubBlobTooLargeError": ("app.github.exceptions", "GitHubBlobTooLargeError"),
+    "GitHubClassificationRequiresSourcesError": (
+        "app.github.exceptions",
+        "GitHubClassificationRequiresSourcesError",
+    ),
     "GitHubDuplicateRepositoryError": ("app.github.exceptions", "GitHubDuplicateRepositoryError"),
     "GitHubDuplicateSyncJobError": ("app.github.exceptions", "GitHubDuplicateSyncJobError"),
     "GitHubEmptyRepositoryError": ("app.github.exceptions", "GitHubEmptyRepositoryError"),

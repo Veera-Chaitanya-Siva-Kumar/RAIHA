@@ -21,11 +21,14 @@ from app.github.exceptions import (
     GitHubRateLimitError,
     GitHubResourceNotFoundError,
 )
+from app.github.classification_service import RepositoryClassificationService
 from app.github.job_manager import GitHubSyncJobManager
 from app.github.schemas import (
+    GitHubClassifyTriggerRequest,
     GitHubConnectionResponse,
     GitHubOAuthStartResponse,
     GitHubRemoteRepositoryListResponse,
+    GitHubRepositoryClassificationResponse,
     GitHubRepositoryDetailResponse,
     GitHubRepositoryListResponse,
     GitHubRepositoryResponse,
@@ -407,6 +410,53 @@ def get_repository_sync_history(
         return GitHubSyncHistoryListResponse(
             items=[GitHubRepositorySyncHistoryItem.model_validate(r) for r in rows],
             total=int(total),
+        )
+    except GitHubError as exc:
+        _raise_http_for_github_error(exc)
+
+
+@router.post(
+    "/repositories/{repo_id}/classify",
+    response_model=GitHubSyncJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Enqueue a deterministic Stage 2C source classification job",
+)
+def trigger_repository_classification(
+    repo_id: uuid.UUID,
+    payload: GitHubClassifyTriggerRequest = Body(
+        default_factory=GitHubClassifyTriggerRequest
+    ),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    manager: GitHubSyncJobManager = Depends(get_github_sync_job_manager),
+) -> GitHubSyncJobResponse:
+    try:
+        repo = _get_owned_repository(db, current_user, repo_id)
+        job = manager.enqueue_classification_job(
+            db,
+            repository=repo,
+            owner_id=current_user.id,
+            force=payload.force,
+        )
+        return GitHubSyncJobResponse.model_validate(job)
+    except GitHubError as exc:
+        _raise_http_for_github_error(exc)
+
+
+@router.get(
+    "/repositories/{repo_id}/classification",
+    response_model=GitHubRepositoryClassificationResponse,
+    summary="Get Stage 2C classification summary for the repository's active snapshot",
+)
+def get_repository_classification(
+    repo_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+) -> GitHubRepositoryClassificationResponse:
+    try:
+        repo = _get_owned_repository(db, current_user, repo_id)
+        return RepositoryClassificationService.build_classification_response(
+            db, repo=repo
         )
     except GitHubError as exc:
         _raise_http_for_github_error(exc)
