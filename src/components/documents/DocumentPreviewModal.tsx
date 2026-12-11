@@ -17,6 +17,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useApp } from "@/context/AppContext";
 import { ApiError } from "@/lib/api/client";
+import { buildDocumentAnalysisPrompt } from "@/lib/chat/ragChatHelpers";
 import {
   downloadDocumentBlob,
   fetchDocumentById,
@@ -148,10 +149,10 @@ export function DocumentPreviewModal({
 
   function handleAskRaiha() {
     if (!document) return;
-    createConversation(
-      `Analyze ${document.name} (${document.project}) and summarize its key points.`,
-      { documentId: document.id, projectId: document.projectId }
-    );
+    createConversation(buildDocumentAnalysisPrompt(document.name), {
+      documentId: document.id,
+      projectId: null,
+    });
     onClose();
     router.push("/ai-chat");
   }
@@ -165,11 +166,11 @@ export function DocumentPreviewModal({
       maxWidthClass="max-w-2xl"
     >
       <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-3 rounded-xl border border-[#1D2227] bg-[#0B0D10] p-3.5 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--border-divider)] bg-[var(--bg-recessed)] p-3.5 sm:grid-cols-4">
           <div className="flex items-center gap-2.5">
             <FileTypeIcon type={document.type} />
             <div>
-              <p className="text-[10.5px] text-[#858D96]">Format</p>
+              <p className="text-[10.5px] text-[var(--text-muted)]">Format</p>
               <div className="mt-0.5">
                 <TypeBadge label={document.type} />
               </div>
@@ -177,21 +178,21 @@ export function DocumentPreviewModal({
           </div>
 
           <div>
-            <p className="text-[10.5px] text-[#858D96]">Size</p>
-            <p className="mt-1 text-xs font-medium text-[#F5F5F5]">
+            <p className="text-[10.5px] text-[var(--text-muted)]">Size</p>
+            <p className="mt-1 text-xs font-medium text-[var(--text-primary)]">
               {document.sizeLabel}
             </p>
           </div>
 
           <div>
-            <p className="text-[10.5px] text-[#858D96]">Project</p>
-            <p className="mt-1 text-xs font-medium text-[#F5F5F5]">
+            <p className="text-[10.5px] text-[var(--text-muted)]">Project</p>
+            <p className="mt-1 text-xs font-medium text-[var(--text-primary)]">
               {document.project}
             </p>
           </div>
 
           <div>
-            <p className="text-[10.5px] text-[#858D96]">Status</p>
+            <p className="text-[10.5px] text-[var(--text-muted)]">Status</p>
             <div className="mt-1">
               <DocumentStatusBadge
                 label={lifecycle.label}
@@ -202,9 +203,9 @@ export function DocumentPreviewModal({
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#1D2227] bg-[#0B0D10] p-3.5 space-y-2.5">
+        <div className="rounded-xl border border-[var(--border-divider)] bg-[var(--bg-recessed)] p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-[#D8DDE2]">
+            <p className="text-xs font-semibold text-[var(--text-secondary)]">
               Processing &amp; Vector Index
             </p>
             {(lifecycle.canRetryProcessing || lifecycle.canRetryEmbedding) && (
@@ -241,32 +242,32 @@ export function DocumentPreviewModal({
 
           <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-5">
             <div>
-              <p className="text-[10.5px] text-[#858D96]">Extraction</p>
-              <p className="mt-0.5 font-medium text-[#F5F5F5]">
+              <p className="text-[10.5px] text-[var(--text-muted)]">Extraction</p>
+              <p className="mt-0.5 font-medium text-[var(--text-primary)]">
                 {lifecycle.extractionLabel}
               </p>
             </div>
             <div>
-              <p className="text-[10.5px] text-[#858D96]">Chunks</p>
-              <p className="mt-0.5 font-medium tabular-nums text-[#F5F5F5]">
+              <p className="text-[10.5px] text-[var(--text-muted)]">Chunks</p>
+              <p className="mt-0.5 font-medium tabular-nums text-[var(--text-primary)]">
                 {statusDetail ? statusDetail.chunks_count : "—"}
               </p>
             </div>
             <div>
-              <p className="text-[10.5px] text-[#858D96]">Embedding</p>
-              <p className="mt-0.5 font-medium text-[#F5F5F5]">
+              <p className="text-[10.5px] text-[var(--text-muted)]">Embedding</p>
+              <p className="mt-0.5 font-medium text-[var(--text-primary)]">
                 {lifecycle.embeddingLabel}
               </p>
             </div>
             <div>
-              <p className="text-[10.5px] text-[#858D96]">Model</p>
-              <p className="mt-0.5 truncate font-mono text-[11px] text-[#D8DDE2]">
+              <p className="text-[10.5px] text-[var(--text-muted)]">Model</p>
+              <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-secondary)]">
                 {statusDetail?.embedded_model ?? document.embeddedModel ?? "—"}
               </p>
             </div>
             <div>
-              <p className="text-[10.5px] text-[#858D96]">Dimensions</p>
-              <p className="mt-0.5 font-medium tabular-nums text-[#F5F5F5]">
+              <p className="text-[10.5px] text-[var(--text-muted)]">Dimensions</p>
+              <p className="mt-0.5 font-medium tabular-nums text-[var(--text-primary)]">
                 {statusDetail?.embedded_dimensions ?? document.embeddedDimensions
                   ? `${statusDetail?.embedded_dimensions ?? document.embeddedDimensions}d`
                   : "—"}
@@ -275,39 +276,39 @@ export function DocumentPreviewModal({
           </div>
 
           {lifecycle.safeErrorMessage && (
-            <div className="flex items-center gap-2 rounded-lg border border-[#F59E0B]/30 bg-[#15191D] px-3 py-2 text-[11.5px] text-[#D8DDE2]">
+            <div className="flex items-center gap-2 rounded-lg border border-[#F59E0B]/30 bg-[var(--bg-surface)] px-3 py-2 text-[11.5px] text-[var(--text-secondary)]">
               <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" />
               <span>{lifecycle.safeErrorMessage}</span>
             </div>
           )}
         </div>
 
-        <div className="rounded-xl border border-[#1D2227] bg-[#0B0D10] px-3.5 py-2.5 text-xs text-[#858D96]">
-          <span className="text-[#D8DDE2] font-medium">MIME:</span>{" "}
+        <div className="rounded-xl border border-[var(--border-divider)] bg-[var(--bg-recessed)] px-3.5 py-2.5 text-xs text-[var(--text-muted)]">
+          <span className="text-[var(--text-secondary)] font-medium">MIME:</span>{" "}
           {document.mimeType} •{" "}
-          <span className="text-[#D8DDE2] font-medium">Stored Key:</span>{" "}
+          <span className="text-[var(--text-secondary)] font-medium">Stored Key:</span>{" "}
           <span className="font-mono">{document.serverFilename}</span>
         </div>
 
         <div>
-          <p className="mb-1.5 text-xs font-semibold text-[#D8DDE2]">
+          <p className="mb-1.5 text-xs font-semibold text-[var(--text-secondary)]">
             Document Preview
           </p>
           {loading ? (
             <Skeleton className="h-36 w-full" />
           ) : textSnippet !== null ? (
-            <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#1D2227] bg-[#080A0C] p-4 font-mono text-xs leading-relaxed text-[#D8DDE2]">
+            <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-[var(--border-divider)] bg-[var(--bg-code)] p-4 font-mono text-xs leading-relaxed text-[var(--text-secondary)]">
               {textSnippet || "(Empty text document)"}
             </pre>
           ) : (
-            <div className="rounded-xl border border-[#1D2227] bg-[#080A0C] p-4 text-xs leading-relaxed text-[#858D96]">
+            <div className="rounded-xl border border-[var(--border-divider)] bg-[var(--bg-code)] p-4 text-xs leading-relaxed text-[var(--text-muted)]">
               Binary {document.type} file stored securely on the backend (
-              <span className="text-[#D8DDE2] font-medium">{lifecycle.label}</span>
+              <span className="text-[var(--text-secondary)] font-medium">{lifecycle.label}</span>
               {statusDetail && statusDetail.chunks_count > 0
                 ? `, ${statusDetail.chunks_count} extracted chunks`
                 : ""}
               ). Use{" "}
-              <span className="text-[#F5F5F5] font-medium">Download</span> to
+              <span className="text-[var(--text-primary)] font-medium">Download</span> to
               retrieve the original file.
             </div>
           )}

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
@@ -33,6 +34,11 @@ import { useAuth } from "@/context/AuthContext";
 import { ApiError } from "@/lib/api/client";
 import { fetchDocumentProcessingStatus } from "@/lib/api/documents";
 import type { ApiDocumentProcessingStatus } from "@/lib/api/types";
+import { buildDocumentAnalysisPrompt } from "@/lib/chat/ragChatHelpers";
+import {
+  calculateFloatingMenuPosition,
+  type FloatingMenuCoords,
+} from "@/lib/documents/menuPosition";
 import {
   deriveDocumentLifecycleState,
   getNextPollDelayMs,
@@ -88,6 +94,7 @@ export function DocumentsView() {
   const [previewDoc, setPreviewDoc] = useState<DocumentItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DocumentItem | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [menuCoords, setMenuCoords] = useState<FloatingMenuCoords | null>(null);
   const [expandedDocId, setExpandedDocId] = useState<string | null>(null);
   const [statusDetails, setStatusDetails] = useState<
     Record<string, ApiDocumentProcessingStatus>
@@ -95,6 +102,8 @@ export function DocumentsView() {
   const [retryingIds, setRetryingIds] = useState<Record<string, boolean>>({});
   const [isPageDragOver, setIsPageDragOver] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement>(null);
+  const portalMenuRef = useRef<HTMLDivElement>(null);
+  const triggerRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const pollAttemptRef = useRef<number>(0);
 
   // Refresh latest document statuses whenever user returns to Documents page
@@ -232,18 +241,89 @@ export function DocumentsView() {
     setCurrentPage(1);
   }
 
+  const closeRowMenu = useCallback(() => {
+    setOpenMenuId(null);
+    setMenuCoords(null);
+  }, []);
+
+  const measureAndPlaceMenu = useCallback(
+    (docId: string, triggerEl: HTMLButtonElement | null) => {
+      if (!triggerEl) {
+        closeRowMenu();
+        return;
+      }
+      const triggerRect = triggerEl.getBoundingClientRect();
+      const measuredRect = portalMenuRef.current?.getBoundingClientRect();
+      const menuWidth = measuredRect?.width || 208;
+      const menuHeight = measuredRect?.height || 184;
+
+      setMenuCoords(
+        calculateFloatingMenuPosition({
+          triggerRect,
+          menuWidth,
+          menuHeight,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+        })
+      );
+      void docId;
+    },
+    [closeRowMenu]
+  );
+
+  const handleToggleRowMenu = useCallback(
+    (docId: string, triggerEl: HTMLButtonElement) => {
+      if (openMenuId === docId) {
+        closeRowMenu();
+        return;
+      }
+      setOpenMenuId(docId);
+      measureAndPlaceMenu(docId, triggerEl);
+    },
+    [closeRowMenu, measureAndPlaceMenu, openMenuId]
+  );
+
   useEffect(() => {
+    if (!openMenuId) return;
+
+    const rafId = window.requestAnimationFrame(() => {
+      const triggerEl = triggerRefs.current.get(openMenuId) ?? null;
+      measureAndPlaceMenu(openMenuId, triggerEl);
+    });
+
     function handleOutside(e: MouseEvent) {
-      if (
-        menuContainerRef.current &&
-        !menuContainerRef.current.contains(e.target as Node)
-      ) {
-        setOpenMenuId(null);
+      const target = e.target as Node;
+      const inMenu = portalMenuRef.current?.contains(target) ?? false;
+      const triggerEl = openMenuId ? triggerRefs.current.get(openMenuId) : null;
+      const inTrigger = triggerEl?.contains(target) ?? false;
+      if (!inMenu && !inTrigger) {
+        closeRowMenu();
       }
     }
+
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        closeRowMenu();
+      }
+    }
+
+    function handleViewportChange() {
+      const triggerEl = openMenuId ? triggerRefs.current.get(openMenuId) ?? null : null;
+      measureAndPlaceMenu(openMenuId!, triggerEl);
+    }
+
     document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
-  }, []);
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("resize", handleViewportChange);
+    window.addEventListener("scroll", handleViewportChange, true);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      document.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("resize", handleViewportChange);
+      window.removeEventListener("scroll", handleViewportChange, true);
+    };
+  }, [closeRowMenu, measureAndPlaceMenu, openMenuId]);
 
   const projectOptions = useMemo(
     () => [
@@ -439,12 +519,12 @@ export function DocumentsView() {
       {/* Drag-and-drop overlay */}
       {isPageDragOver && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-6 backdrop-blur-xs">
-          <div className="flex max-w-md flex-col items-center rounded-2xl border-2 border-dashed border-[#FFFFFF] bg-[#101316] px-10 py-12 text-center shadow-2xl">
-            <UploadCloud className="mb-3 h-10 w-10 text-[#FFFFFF]" />
-            <p className="text-base font-semibold text-[#F5F5F5]">
+          <div className="flex max-w-md flex-col items-center rounded-2xl border-2 border-dashed border-[var(--border-active)] bg-[var(--bg-card)] px-10 py-12 text-center shadow-2xl">
+            <UploadCloud className="mb-3 h-10 w-10 text-[var(--text-strong)]" />
+            <p className="text-base font-semibold text-[var(--text-primary)]">
               Drop documents to upload
             </p>
-            <p className="mt-1 text-xs text-[#858D96]">
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
               Files will be validated and saved to PostgreSQL storage.
             </p>
           </div>
@@ -454,10 +534,10 @@ export function DocumentsView() {
       {/* Page Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#F5F5F5]">
+          <h1 className="text-[24px] sm:text-[26px] font-semibold tracking-tight text-[var(--text-primary)]">
             Documents
           </h1>
-          <p className="mt-0.5 text-[13.5px] text-[#858D96]">
+          <p className="mt-0.5 text-[13.5px] text-[var(--text-muted)]">
             Upload, manage and interact with your enterprise knowledge.
           </p>
         </div>
@@ -475,13 +555,13 @@ export function DocumentsView() {
       {/* Search & Filters Toolbar */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
         <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#858D96]" />
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search documents..."
-            className="h-10 w-full rounded-[10px] border border-[#252A30] bg-[#101316] pl-10 pr-4 text-[13px] text-[#F5F5F5] placeholder-[#858D96] transition-colors focus:border-[#D8DDE2] focus:outline-none"
+            className="h-10 w-full rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-card)] pl-10 pr-4 text-[13px] text-[var(--text-primary)] placeholder-[var(--text-muted)] transition-colors focus:border-[var(--border-active)] focus:outline-none"
           />
         </div>
 
@@ -595,7 +675,7 @@ export function DocumentsView() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] border-collapse text-left">
               <thead>
-                <tr className="border-b border-[#1D2227] text-[12px] font-medium text-[#858D96]">
+                <tr className="border-b border-[var(--border-divider)] text-[12px] font-medium text-[var(--text-muted)]">
                   <th className="py-3.5 pl-5 pr-4">Name</th>
                   <th className="py-3.5 px-4">Type</th>
                   <th className="py-3.5 px-4">Project</th>
@@ -605,7 +685,7 @@ export function DocumentsView() {
                   <th className="py-3.5 pl-4 pr-5 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#1D2227]/80">
+              <tbody className="divide-y divide-[var(--border-divider)]/80">
                 {paginatedDocs.map((doc) => {
                   const menuOpen = openMenuId === doc.id;
                   const isExpanded = expandedDocId === doc.id;
@@ -631,7 +711,7 @@ export function DocumentsView() {
 
                   return (
                     <React.Fragment key={doc.id}>
-                      <tr className="group transition-colors hover:bg-[#15191D]/60">
+                      <tr className="group transition-colors hover:bg-[var(--bg-surface)]/60">
                         <td className="py-3.5 pl-5 pr-4">
                           <button
                             type="button"
@@ -639,7 +719,7 @@ export function DocumentsView() {
                             className="flex items-center gap-3 text-left focus:outline-none cursor-pointer"
                           >
                             <FileTypeIcon type={doc.type} />
-                            <span className="text-[13.5px] font-medium text-[#F5F5F5] group-hover:underline">
+                            <span className="text-[13.5px] font-medium text-[var(--text-primary)] group-hover:underline">
                               {doc.name}
                             </span>
                           </button>
@@ -649,11 +729,11 @@ export function DocumentsView() {
                           <TypeBadge label={doc.type} />
                         </td>
 
-                        <td className="py-3.5 px-4 text-[13px] text-[#D8DDE2]">
+                        <td className="py-3.5 px-4 text-[13px] text-[var(--text-secondary)]">
                           {doc.project}
                         </td>
 
-                        <td className="py-3.5 px-4 text-[13px] tabular-nums text-[#D8DDE2]">
+                        <td className="py-3.5 px-4 text-[13px] tabular-nums text-[var(--text-secondary)]">
                           {doc.sizeLabel}
                         </td>
 
@@ -671,14 +751,14 @@ export function DocumentsView() {
                               isActive={lifecycle.isActive}
                             />
                             <ChevronDown
-                              className={`h-3.5 w-3.5 text-[#858D96] transition-transform ${
+                              className={`h-3.5 w-3.5 text-[var(--text-muted)] transition-transform ${
                                 isExpanded ? "rotate-180" : ""
                               }`}
                             />
                           </button>
                         </td>
 
-                        <td className="py-3.5 px-4 text-[13px] text-[#B7BDC4]">
+                        <td className="py-3.5 px-4 text-[13px] text-[var(--text-body)]">
                           {doc.uploadedAt}
                         </td>
 
@@ -689,151 +769,73 @@ export function DocumentsView() {
                               onClick={() => void handleDownload(doc)}
                               aria-label={`Download ${doc.name}`}
                               title="Download"
-                              className="rounded-lg p-1.5 text-[#B7BDC4] transition-colors hover:bg-[#1D2227] hover:text-[#FFFFFF] cursor-pointer"
+                              className="rounded-lg p-1.5 text-[var(--text-body)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-strong)] cursor-pointer"
                             >
                               <Download className="h-4 w-4" />
                             </button>
 
                             <button
+                              ref={(el) => {
+                                if (el) triggerRefs.current.set(doc.id, el);
+                                else triggerRefs.current.delete(doc.id);
+                              }}
                               type="button"
-                              onClick={() =>
-                                setOpenMenuId((prev) =>
-                                  prev === doc.id ? null : doc.id
-                                )
+                              aria-haspopup="menu"
+                              aria-expanded={menuOpen}
+                              onClick={(e) =>
+                                handleToggleRowMenu(doc.id, e.currentTarget)
                               }
                               aria-label={`More actions for ${doc.name}`}
-                              className="rounded-lg p-1.5 text-[#B7BDC4] transition-colors hover:bg-[#1D2227] hover:text-[#FFFFFF] cursor-pointer"
+                              className="rounded-lg p-1.5 text-[var(--text-body)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-strong)] cursor-pointer"
                             >
                               <MoreHorizontal className="h-4 w-4" />
                             </button>
                           </div>
-
-                          {menuOpen && (
-                            <div className="absolute right-5 top-12 z-30 w-52 rounded-xl border border-[#252A30] bg-[#101316] p-1 text-left shadow-2xl">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenMenuId(null);
-                                  setPreviewDoc(doc);
-                                }}
-                                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-[#D8DDE2] hover:bg-[#15191D] cursor-pointer"
-                              >
-                                <Eye className="h-3.5 w-3.5 text-[#858D96]" />
-                                <span>Preview & Details</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenMenuId(null);
-                                  createConversation(
-                                    `Analyze ${doc.name} and summarize its architecture and requirements.`,
-                                    { documentId: doc.id, projectId: doc.projectId }
-                                  );
-                                  router.push("/ai-chat");
-                                }}
-                                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-[#D8DDE2] hover:bg-[#15191D] cursor-pointer"
-                              >
-                                <MessageSquareText className="h-3.5 w-3.5 text-[#858D96]" />
-                                <span>Ask RAIHA</span>
-                              </button>
-                              {lifecycle.canRetryProcessing && (
-                                <button
-                                  type="button"
-                                  disabled={isRetrying}
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    void handleRetryProcessing(doc);
-                                  }}
-                                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-[#D8DDE2] hover:bg-[#15191D] disabled:opacity-50 cursor-pointer"
-                                >
-                                  <RotateCw className="h-3.5 w-3.5 text-[#858D96]" />
-                                  <span>Retry Extraction</span>
-                                </button>
-                              )}
-                              {lifecycle.canRetryEmbedding && (
-                                <button
-                                  type="button"
-                                  disabled={isRetrying}
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    void handleRetryEmbedding(doc);
-                                  }}
-                                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-[#D8DDE2] hover:bg-[#15191D] disabled:opacity-50 cursor-pointer"
-                                >
-                                  <RotateCw className="h-3.5 w-3.5 text-[#858D96]" />
-                                  <span>Retry Embedding</span>
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenMenuId(null);
-                                  void handleDownload(doc);
-                                }}
-                                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-[#D8DDE2] hover:bg-[#15191D] cursor-pointer"
-                              >
-                                <Download className="h-3.5 w-3.5 text-[#858D96]" />
-                                <span>Download</span>
-                              </button>
-                              <div className="my-1 border-t border-[#1D2227]" />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenMenuId(null);
-                                  setDeleteTarget(doc);
-                                }}
-                                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-[#EF4444] hover:bg-[#EF4444]/10 cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                                <span>Delete</span>
-                              </button>
-                            </div>
-                          )}
                         </td>
                       </tr>
 
                       {isExpanded && (
-                        <tr className="bg-[#0B0D10]">
+                        <tr className="bg-[var(--bg-recessed)]">
                           <td colSpan={7} className="px-5 py-3.5">
-                            <div className="flex flex-col gap-3 rounded-xl border border-[#1D2227] bg-[#101316] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex flex-col gap-3 rounded-xl border border-[var(--border-divider)] bg-[var(--bg-card)] p-3.5 sm:flex-row sm:items-center sm:justify-between">
                               <div className="grid flex-1 grid-cols-2 gap-3 text-xs sm:grid-cols-5">
                                 <div>
-                                  <p className="text-[10.5px] text-[#858D96]">
+                                  <p className="text-[10.5px] text-[var(--text-muted)]">
                                     Extraction Status
                                   </p>
-                                  <p className="mt-0.5 font-medium text-[#F5F5F5]">
+                                  <p className="mt-0.5 font-medium text-[var(--text-primary)]">
                                     {lifecycle.extractionLabel}
                                   </p>
                                 </div>
                                 <div>
-                                  <p className="text-[10.5px] text-[#858D96]">
+                                  <p className="text-[10.5px] text-[var(--text-muted)]">
                                     Chunk Count
                                   </p>
-                                  <p className="mt-0.5 font-medium tabular-nums text-[#F5F5F5]">
+                                  <p className="mt-0.5 font-medium tabular-nums text-[var(--text-primary)]">
                                     {chunksText}
                                   </p>
                                 </div>
                                 <div>
-                                  <p className="text-[10.5px] text-[#858D96]">
+                                  <p className="text-[10.5px] text-[var(--text-muted)]">
                                     Embedding Status
                                   </p>
-                                  <p className="mt-0.5 font-medium text-[#F5F5F5]">
+                                  <p className="mt-0.5 font-medium text-[var(--text-primary)]">
                                     {lifecycle.embeddingLabel}
                                   </p>
                                 </div>
                                 <div>
-                                  <p className="text-[10.5px] text-[#858D96]">
+                                  <p className="text-[10.5px] text-[var(--text-muted)]">
                                     Embedding Model
                                   </p>
-                                  <p className="mt-0.5 truncate font-mono text-[11px] text-[#D8DDE2]">
+                                  <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-secondary)]">
                                     {activeModel}
                                   </p>
                                 </div>
                                 <div>
-                                  <p className="text-[10.5px] text-[#858D96]">
+                                  <p className="text-[10.5px] text-[var(--text-muted)]">
                                     Dimensions
                                   </p>
-                                  <p className="mt-0.5 font-medium tabular-nums text-[#F5F5F5]">
+                                  <p className="mt-0.5 font-medium tabular-nums text-[var(--text-primary)]">
                                     {activeDimensions ? `${activeDimensions}d` : "—"}
                                   </p>
                                 </div>
@@ -881,7 +883,7 @@ export function DocumentsView() {
                             </div>
 
                             {lifecycle.safeErrorMessage && (
-                              <div className="mt-2 flex items-center gap-2 rounded-lg border border-[#F59E0B]/30 bg-[#15191D] px-3 py-2 text-[11.5px] text-[#D8DDE2]">
+                              <div className="mt-2 flex items-center gap-2 rounded-lg border border-[#F59E0B]/30 bg-[var(--bg-surface)] px-3 py-2 text-[11.5px] text-[var(--text-secondary)]">
                                 <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" />
                                 <span>{lifecycle.safeErrorMessage}</span>
                               </div>
@@ -897,8 +899,8 @@ export function DocumentsView() {
           </div>
 
           {/* Table Pagination Footer */}
-          <div className="flex flex-col gap-3 border-t border-[#1D2227] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-[12.5px] text-[#B7BDC4]">
+          <div className="flex flex-col gap-3 border-t border-[var(--border-divider)] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-[12.5px] text-[var(--text-body)]">
               Showing {showingFrom} to {showingTo} of {filteredDocuments.length}{" "}
               documents
             </p>
@@ -909,7 +911,7 @@ export function DocumentsView() {
                 disabled={safePage <= 1}
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 aria-label="Previous page"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#252A30] bg-[#15191D] text-[#B7BDC4] transition-colors hover:border-[#363D45] hover:text-[#F5F5F5] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-body)] transition-colors hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -924,8 +926,8 @@ export function DocumentsView() {
                       onClick={() => setCurrentPage(pageNum)}
                       className={`flex h-8 w-8 items-center justify-center rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                         active
-                          ? "bg-[#FFFFFF] text-[#080A0C]"
-                          : "border border-[#252A30] bg-[#15191D] text-[#B7BDC4] hover:text-[#F5F5F5]"
+                          ? "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]"
+                          : "border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-body)] hover:text-[var(--text-primary)]"
                       }`}
                     >
                       {pageNum}
@@ -939,7 +941,7 @@ export function DocumentsView() {
                 disabled={safePage >= totalPages}
                 onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                 aria-label="Next page"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#252A30] bg-[#15191D] text-[#B7BDC4] transition-colors hover:border-[#363D45] hover:text-[#F5F5F5] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-body)] transition-colors hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -948,17 +950,135 @@ export function DocumentsView() {
         </Card>
       )}
 
-      <p className="text-[11.5px] text-[#858D96]">
+      <p className="text-[11.5px] text-[var(--text-muted)]">
         Tip: Drag and drop any file anywhere on this page or click{" "}
         <button
           type="button"
           onClick={() => setUploadModalOpen(true)}
-          className="text-[#D8DDE2] underline underline-offset-2 hover:text-[#FFFFFF] cursor-pointer"
+          className="text-[var(--text-secondary)] underline underline-offset-2 hover:text-[var(--text-strong)] cursor-pointer"
         >
           Upload Document
         </button>{" "}
         to upload directly to FastAPI &amp; PostgreSQL.
       </p>
+
+      {openMenuId &&
+        typeof document !== "undefined" &&
+        (() => {
+          const menuDoc = paginatedDocs.find((d) => d.id === openMenuId);
+          if (!menuDoc) return null;
+          const menuDetail = statusDetails[menuDoc.id] ?? null;
+          const menuLifecycle =
+            lifecycleByDocId.get(menuDoc.id) ??
+            deriveDocumentLifecycleState({
+              doc: menuDoc,
+              statusDetail: menuDetail,
+              embeddingEnabled,
+            });
+          const isMenuRetrying = Boolean(retryingIds[menuDoc.id]);
+
+          return createPortal(
+            <div
+              ref={portalMenuRef}
+              role="menu"
+              aria-label={`Actions for ${menuDoc.name}`}
+              data-placement={menuCoords?.placement ?? "bottom"}
+              style={{
+                position: "fixed",
+                top: menuCoords?.top ?? -9999,
+                left: menuCoords?.left ?? -9999,
+                maxHeight: menuCoords?.maxHeight,
+                visibility: menuCoords ? "visible" : "hidden",
+              }}
+              className="z-50 w-52 overflow-y-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-card)] p-1 text-left shadow-2xl"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenuId(null);
+                  setPreviewDoc(menuDoc);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+              >
+                <Eye className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <span>Preview & Details</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenuId(null);
+                  createConversation(buildDocumentAnalysisPrompt(menuDoc.name), {
+                    documentId: menuDoc.id,
+                    projectId: null,
+                  });
+                  router.push("/ai-chat");
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+              >
+                <MessageSquareText className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <span>Ask RAIHA</span>
+              </button>
+              {menuLifecycle.canRetryProcessing && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={isMenuRetrying}
+                  onClick={() => {
+                    setOpenMenuId(null);
+                    void handleRetryProcessing(menuDoc);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] disabled:opacity-50 cursor-pointer"
+                >
+                  <RotateCw className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <span>Retry Extraction</span>
+                </button>
+              )}
+              {menuLifecycle.canRetryEmbedding && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={isMenuRetrying}
+                  onClick={() => {
+                    setOpenMenuId(null);
+                    void handleRetryEmbedding(menuDoc);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] disabled:opacity-50 cursor-pointer"
+                >
+                  <RotateCw className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <span>Retry Embedding</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenuId(null);
+                  void handleDownload(menuDoc);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <span>Download</span>
+              </button>
+              <div className="my-1 border-t border-[var(--border-divider)]" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenuId(null);
+                  setDeleteTarget(menuDoc);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-[#EF4444] hover:bg-[#EF4444]/10 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Delete</span>
+              </button>
+            </div>,
+            document.body
+          );
+        })()}
 
       <UploadModal
         open={uploadModalOpen}

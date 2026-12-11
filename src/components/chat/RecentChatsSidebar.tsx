@@ -18,16 +18,16 @@ export function RecentChatsSidebar({
   onClose,
 }: RecentChatsSidebarProps) {
   return (
-    <div className="flex h-full w-full flex-col border-b border-[#1D2227] bg-[#0B0D10] p-4 lg:w-[270px] lg:shrink-0 lg:border-b-0 lg:border-r">
+    <div className="flex h-full w-full flex-col border-b border-[var(--border-divider)] bg-[var(--bg-recessed)] p-4 lg:w-[270px] lg:shrink-0 lg:border-b-0 lg:border-r">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-[15px] font-semibold text-[#F5F5F5]">
+        <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
           Recent Chats
         </h2>
         <button
           type="button"
           onClick={onClose}
           aria-label="Hide recent chats"
-          className="rounded-lg p-1 text-[#858D96] transition-colors hover:bg-[#15191D] hover:text-[#F5F5F5] cursor-pointer"
+          className="rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
@@ -43,11 +43,11 @@ export function RecentChatsSidebar({
               onClick={() => onSelect(conv.id)}
               className={`flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left transition-colors cursor-pointer ${
                 isActive
-                  ? "border border-[#2D333B] bg-[#1D2227]/90"
-                  : "border border-transparent hover:bg-[#15191D]/70"
+                  ? "border border-[var(--border-default)] bg-[var(--bg-hover)]/90"
+                  : "border border-transparent hover:bg-[var(--bg-surface)]/70"
               }`}
             >
-              <div className="mt-0.5 shrink-0 text-[#B7BDC4]">
+              <div className="mt-0.5 shrink-0 text-[var(--text-body)]">
                 {conv.iconKey === "chat" ? (
                   <MessageCircle className="h-4 w-4" />
                 ) : (
@@ -59,13 +59,13 @@ export function RecentChatsSidebar({
                 <p
                   className={`truncate text-[13px] ${
                     isActive
-                      ? "font-medium text-[#FFFFFF]"
-                      : "font-normal text-[#D8DDE2]"
+                      ? "font-medium text-[var(--text-strong)]"
+                      : "font-normal text-[var(--text-secondary)]"
                   }`}
                 >
                   {conv.title}
                 </p>
-                <p className="mt-0.5 text-[11px] text-[#858D96]">
+                <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                   {conv.lastActivity}
                 </p>
               </div>

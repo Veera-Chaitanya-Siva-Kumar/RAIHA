@@ -43,7 +43,7 @@ export function DeleteConfirmModal({
       <div className="space-y-4">
         <div className="flex items-start gap-3 rounded-xl border border-[#EF4444]/30 bg-[#EF4444]/10 p-3.5">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#EF4444]" />
-          <div className="text-xs leading-relaxed text-[#F5F5F5]">
+          <div className="text-xs leading-relaxed text-[var(--text-primary)]">
             Are you sure you want to delete{" "}
             <span className="font-semibold">{document.name}</span> (
             {document.sizeLabel})?

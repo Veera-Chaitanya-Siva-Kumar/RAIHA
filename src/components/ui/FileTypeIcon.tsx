@@ -33,7 +33,7 @@ export function FileTypeIcon({ type }: { type: DocumentFileType }) {
     case "FIGMA":
       return (
         <span
-          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#252A30] bg-[#15191D] shadow-sm"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] shadow-sm"
           title="Figma Design"
         >
           <svg width="14" height="14" viewBox="0 0 18 26" fill="none">

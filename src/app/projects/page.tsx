@@ -153,10 +153,10 @@ export default function ProjectsPage() {
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#F5F5F5]">
+          <h1 className="text-[24px] sm:text-[26px] font-semibold tracking-tight text-[var(--text-primary)]">
             Projects
           </h1>
-          <p className="mt-0.5 text-[13.5px] text-[#858D96]">
+          <p className="mt-0.5 text-[13.5px] text-[var(--text-muted)]">
             Organize enterprise documents and knowledge domains in PostgreSQL.
           </p>
         </div>
@@ -169,13 +169,13 @@ export default function ProjectsPage() {
 
       {/* Search bar */}
       <div className="relative max-w-md">
-        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#858D96]" />
+        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
         <input
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search projects..."
-          className="h-10 w-full rounded-[10px] border border-[#252A30] bg-[#101316] pl-10 pr-4 text-[13px] text-[#F5F5F5] placeholder-[#858D96] focus:border-[#D8DDE2] focus:outline-none"
+          className="h-10 w-full rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-card)] pl-10 pr-4 text-[13px] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--border-active)] focus:outline-none"
         />
       </div>
 
@@ -236,19 +236,19 @@ export default function ProjectsPage() {
             return (
               <Card
                 key={project.id}
-                className="flex flex-col justify-between p-5 transition-colors hover:border-[#2B3139]"
+                className="flex flex-col justify-between p-5 transition-colors hover:border-[var(--border-hover)]"
               >
                 <div>
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#252A30] bg-[#15191D]">
-                        <Folder className="h-4 w-4 text-[#F5F5F5]" />
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)]">
+                        <Folder className="h-4 w-4 text-[var(--text-primary)]" />
                       </div>
                       <div className="min-w-0">
-                        <h2 className="truncate text-[15px] font-semibold text-[#F5F5F5]">
+                        <h2 className="truncate text-[15px] font-semibold text-[var(--text-primary)]">
                           {project.name}
                         </h2>
-                        <p className="text-[11px] text-[#858D96]">
+                        <p className="text-[11px] text-[var(--text-muted)]">
                           Updated {formatRelativeTime(project.updatedAt)}
                         </p>
                       </div>
@@ -259,7 +259,7 @@ export default function ProjectsPage() {
                         type="button"
                         onClick={() => openEditModal(project)}
                         aria-label={`Edit ${project.name}`}
-                        className="rounded-lg p-1.5 text-[#858D96] transition-colors hover:bg-[#15191D] hover:text-[#F5F5F5] cursor-pointer"
+                        className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] cursor-pointer"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
@@ -267,20 +267,20 @@ export default function ProjectsPage() {
                         type="button"
                         onClick={() => setDeletingProject(project)}
                         aria-label={`Delete ${project.name}`}
-                        className="rounded-lg p-1.5 text-[#858D96] transition-colors hover:bg-[#EF4444]/15 hover:text-[#EF4444] cursor-pointer"
+                        className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[#EF4444]/15 hover:text-[#EF4444] cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
 
-                  <p className="mt-3 line-clamp-2 min-h-[36px] text-xs leading-relaxed text-[#B7BDC4]">
+                  <p className="mt-3 line-clamp-2 min-h-[36px] text-xs leading-relaxed text-[var(--text-body)]">
                     {project.description || "No description provided."}
                   </p>
                 </div>
 
-                <div className="mt-4 flex items-center justify-between border-t border-[#1D2227] pt-3">
-                  <span className="inline-flex items-center gap-1.5 text-xs text-[#858D96]">
+                <div className="mt-4 flex items-center justify-between border-t border-[var(--border-divider)] pt-3">
+                  <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
                     <FileText className="h-3.5 w-3.5" />
                     <span>
                       {docCount} document{docCount === 1 ? "" : "s"}
@@ -289,7 +289,7 @@ export default function ProjectsPage() {
 
                   <Link
                     href={`/documents?project_id=${project.id}`}
-                    className="text-xs font-medium text-[#D8DDE2] hover:text-[#FFFFFF] hover:underline"
+                    className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-strong)] hover:underline"
                   >
                     View Documents
                   </Link>
@@ -314,7 +314,7 @@ export default function ProjectsPage() {
             </div>
           )}
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[#B7BDC4]">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-body)]">
               Project Name
             </label>
             <input
@@ -324,11 +324,11 @@ export default function ProjectsPage() {
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
               placeholder="e.g., Enterprise Knowledge Core"
-              className="h-10 w-full rounded-[10px] border border-[#252A30] bg-[#15191D] px-3.5 text-sm text-[#F5F5F5] placeholder-[#858D96] focus:border-[#D8DDE2] focus:outline-none"
+              className="h-10 w-full rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--border-active)] focus:outline-none"
             />
           </div>
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[#B7BDC4]">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-body)]">
               Description
             </label>
             <textarea
@@ -337,7 +337,7 @@ export default function ProjectsPage() {
               value={descInput}
               onChange={(e) => setDescInput(e.target.value)}
               placeholder="Project summary or scope..."
-              className="w-full rounded-[10px] border border-[#252A30] bg-[#15191D] p-3 text-sm text-[#F5F5F5] placeholder-[#858D96] focus:border-[#D8DDE2] focus:outline-none"
+              className="w-full rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--border-active)] focus:outline-none"
             />
           </div>
           <div className="flex justify-end gap-2.5 pt-2">
@@ -369,7 +369,7 @@ export default function ProjectsPage() {
             </div>
           )}
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[#B7BDC4]">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-body)]">
               Project Name
             </label>
             <input
@@ -378,11 +378,11 @@ export default function ProjectsPage() {
               maxLength={150}
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
-              className="h-10 w-full rounded-[10px] border border-[#252A30] bg-[#15191D] px-3.5 text-sm text-[#F5F5F5] focus:border-[#D8DDE2] focus:outline-none"
+              className="h-10 w-full rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 text-sm text-[var(--text-primary)] focus:border-[var(--border-active)] focus:outline-none"
             />
           </div>
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[#B7BDC4]">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-body)]">
               Description
             </label>
             <textarea
@@ -390,7 +390,7 @@ export default function ProjectsPage() {
               maxLength={2000}
               value={descInput}
               onChange={(e) => setDescInput(e.target.value)}
-              className="w-full rounded-[10px] border border-[#252A30] bg-[#15191D] p-3 text-sm text-[#F5F5F5] focus:border-[#D8DDE2] focus:outline-none"
+              className="w-full rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 text-sm text-[var(--text-primary)] focus:border-[var(--border-active)] focus:outline-none"
             />
           </div>
           <div className="flex justify-end gap-2.5 pt-2">
@@ -417,9 +417,9 @@ export default function ProjectsPage() {
         maxWidthClass="max-w-md"
       >
         <div className="space-y-4">
-          <p className="text-xs leading-relaxed text-[#D8DDE2]">
+          <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
             Are you sure you want to delete{" "}
-            <span className="font-semibold text-[#FFFFFF]">
+            <span className="font-semibold text-[var(--text-strong)]">
               {deletingProject?.name}
             </span>
             ? This action cannot be undone.

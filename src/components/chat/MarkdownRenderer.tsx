@@ -16,19 +16,19 @@ function renderInlineTokens(tokens: InlineToken[], keyPrefix: string): React.Rea
     switch (token.type) {
       case "bold":
         return (
-          <strong key={key} className="font-semibold text-[#FFFFFF]">
+          <strong key={key} className="font-semibold text-[var(--text-strong)]">
             {renderInlineTokens(token.children, key)}
           </strong>
         );
       case "italic":
         return (
-          <em key={key} className="italic text-[#E5E8EB]">
+          <em key={key} className="italic text-[var(--text-secondary)]">
             {renderInlineTokens(token.children, key)}
           </em>
         );
       case "bold_italic":
         return (
-          <strong key={key} className="font-semibold italic text-[#FFFFFF]">
+          <strong key={key} className="font-semibold italic text-[var(--text-strong)]">
             {renderInlineTokens(token.children, key)}
           </strong>
         );
@@ -36,7 +36,7 @@ function renderInlineTokens(tokens: InlineToken[], keyPrefix: string): React.Rea
         return (
           <code
             key={key}
-            className="rounded border border-[#252A30] bg-[#0B0D10] px-1.5 py-0.5 font-mono text-[12px] text-[#E5E8EB]"
+            className="rounded border border-[var(--border-default)] bg-[var(--bg-recessed)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--text-secondary)]"
           >
             {token.value}
           </code>
@@ -51,7 +51,7 @@ function renderInlineTokens(tokens: InlineToken[], keyPrefix: string): React.Rea
             href={token.href}
             target={token.href.startsWith("#") ? undefined : "_blank"}
             rel={token.href.startsWith("#") ? undefined : "noopener noreferrer"}
-            className="font-medium text-[#FFFFFF] underline decoration-[#858D96] underline-offset-2 transition-colors hover:decoration-[#FFFFFF]"
+            className="font-medium text-[var(--text-strong)] underline decoration-[var(--text-muted)] underline-offset-2 transition-colors hover:decoration-[var(--text-strong)]"
           >
             {token.label}
           </a>
@@ -60,7 +60,7 @@ function renderInlineTokens(tokens: InlineToken[], keyPrefix: string): React.Rea
         return (
           <span
             key={key}
-            className="font-mono text-[11.5px] font-semibold text-[#F5F5F5]"
+            className="font-mono text-[11.5px] font-semibold text-[var(--text-primary)]"
           >
             {token.label}
           </span>
@@ -76,10 +76,10 @@ export function renderInlineMarkdown(text: string): React.ReactNode {
 }
 
 function highlightCodeLine(line: string): React.ReactNode {
-  // Lightweight monochrome-friendly syntax highlighter for JS/TS/Python snippets
+  // Lightweight theme-aware syntax highlighter for JS/TS/Python snippets
   const trimmed = line.trimStart();
   if (trimmed.startsWith("//") || trimmed.startsWith("#")) {
-    return <span className="text-[#6F7782] italic">{line}</span>;
+    return <span className="text-[var(--text-muted)] italic">{line}</span>;
   }
 
   const parts = line.split(
@@ -93,7 +93,7 @@ function highlightCodeLine(line: string): React.ReactNode {
       )
     ) {
       return (
-        <span key={i} className="font-medium text-[#FFFFFF]">
+        <span key={i} className="font-medium text-[var(--text-strong)]">
           {part}
         </span>
       );
@@ -104,7 +104,7 @@ function highlightCodeLine(line: string): React.ReactNode {
       (part.startsWith("`") && part.endsWith("`"))
     ) {
       return (
-        <span key={i} className="text-[#93C5FD]">
+        <span key={i} className="text-[var(--code-string-text)]">
           {part}
         </span>
       );
@@ -123,15 +123,15 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
   }
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-[#252A30] bg-[#080A0C]">
-      <div className="flex items-center justify-between border-b border-[#1D2227] bg-[#0E1114] px-3.5 py-2">
-        <span className="font-mono text-[11px] uppercase tracking-wider text-[#858D96]">
+    <div className="my-3 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-code)]">
+      <div className="flex items-center justify-between border-b border-[var(--border-divider)] bg-[var(--bg-code-header)] px-3.5 py-2">
+        <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
           {language || "code"}
         </span>
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] text-[#B7BDC4] hover:bg-[#15191D] hover:text-[#FFFFFF] cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] text-[var(--text-body)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-strong)] cursor-pointer"
         >
           {copied ? (
             <>
@@ -146,7 +146,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
           )}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3.5 font-mono text-[12.5px] leading-relaxed text-[#D8DDE2]">
+      <pre className="overflow-x-auto p-3.5 font-mono text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
         <code>
           {code.split("\n").map((line, idx) => (
             <div key={idx}>{highlightCodeLine(line) || "\u00A0"}</div>
@@ -182,17 +182,19 @@ function ListItemsView({
         return (
           <li
             key={itemKey}
-            className="text-[13.5px] leading-relaxed text-[#D8DDE2]"
+            className="text-[13.5px] leading-relaxed text-[var(--text-secondary)]"
           >
             <div className="flex items-start gap-2.5 pl-1">
               {item.ordered ? (
-                <span className="min-w-[1.25rem] shrink-0 font-mono text-[12.5px] font-medium tabular-nums text-[#B7BDC4]">
+                <span className="min-w-[1.25rem] shrink-0 font-mono text-[12.5px] font-medium tabular-nums text-[var(--text-body)]">
                   {item.markerNumber ?? idx + 1}.
                 </span>
               ) : (
                 <span
                   className={`mt-[8px] h-1.5 w-1.5 shrink-0 rounded-full ${
-                    depth > 0 ? "border border-[#B7BDC4]" : "bg-[#D8DDE2]"
+                    depth > 0
+                      ? "border border-[var(--text-body)]"
+                      : "bg-[var(--text-secondary)]"
                   }`}
                 />
               )}
@@ -235,10 +237,10 @@ export function MarkdownRenderer({ content }: { content: string }) {
             );
           case "heading": {
             const headingClasses: Record<1 | 2 | 3 | 4, string> = {
-              1: "mt-4 first:mt-0 mb-1.5 text-[18px] font-semibold tracking-tight text-[#FFFFFF]",
-              2: "mt-4 first:mt-0 mb-1.5 text-[16.5px] font-semibold text-[#FFFFFF]",
-              3: "mt-3.5 first:mt-0 mb-1 text-[15px] font-semibold text-[#FFFFFF]",
-              4: "mt-3 first:mt-0 mb-1 text-[14px] font-semibold text-[#F5F5F5]",
+              1: "mt-4 first:mt-0 mb-1.5 text-[18px] font-semibold tracking-tight text-[var(--text-strong)]",
+              2: "mt-4 first:mt-0 mb-1.5 text-[16.5px] font-semibold text-[var(--text-strong)]",
+              3: "mt-3.5 first:mt-0 mb-1 text-[15px] font-semibold text-[var(--text-strong)]",
+              4: "mt-3 first:mt-0 mb-1 text-[14px] font-semibold text-[var(--text-primary)]",
             };
             const Tag = `h${block.level}` as "h1" | "h2" | "h3" | "h4";
             return (
@@ -248,12 +250,12 @@ export function MarkdownRenderer({ content }: { content: string }) {
             );
           }
           case "hr":
-            return <hr key={key} className="my-3.5 border-[#1D2227]" />;
+            return <hr key={key} className="my-3.5 border-[var(--border-divider)]" />;
           case "blockquote":
             return (
               <blockquote
                 key={key}
-                className="my-2.5 rounded-r-lg border-l-2 border-[#3A414A] bg-[#15191D]/60 px-3.5 py-2 text-[13px] leading-relaxed text-[#B7BDC4]"
+                className="my-2.5 rounded-r-lg border-l-2 border-[var(--border-hover)] bg-[var(--bg-surface)]/60 px-3.5 py-2 text-[13px] leading-relaxed text-[var(--text-body)]"
               >
                 {block.lines.map((line, lIdx) => (
                   <p key={`${key}-q-${lIdx}`} className={lIdx > 0 ? "mt-1" : ""}>
@@ -266,15 +268,15 @@ export function MarkdownRenderer({ content }: { content: string }) {
             return (
               <div
                 key={key}
-                className="my-3 w-full overflow-x-auto rounded-lg border border-[#252A30] bg-[#0B0D10]"
+                className="my-3 w-full overflow-x-auto rounded-lg border border-[var(--border-default)] bg-[var(--bg-recessed)]"
               >
                 <table className="w-full min-w-[420px] border-collapse text-[13px]">
                   <thead>
-                    <tr className="border-b border-[#252A30] bg-[#15191D]">
+                    <tr className="border-b border-[var(--border-default)] bg-[var(--bg-surface)]">
                       {block.headers.map((header, hIdx) => (
                         <th
                           key={`${key}-th-${hIdx}`}
-                          className={`px-3.5 py-2 font-semibold text-[#F5F5F5] ${alignmentClass(
+                          className={`px-3.5 py-2 font-semibold text-[var(--text-primary)] ${alignmentClass(
                             block.alignments[hIdx]
                           )}`}
                         >
@@ -283,16 +285,16 @@ export function MarkdownRenderer({ content }: { content: string }) {
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#1D2227]">
+                  <tbody className="divide-y divide-[var(--border-divider)]">
                     {block.rows.map((row, rIdx) => (
                       <tr
                         key={`${key}-tr-${rIdx}`}
-                        className="transition-colors hover:bg-[#15191D]/45"
+                        className="transition-colors hover:bg-[var(--bg-surface)]/45"
                       >
                         {row.map((cell, cIdx) => (
                           <td
                             key={`${key}-td-${rIdx}-${cIdx}`}
-                            className={`px-3.5 py-2 align-top leading-relaxed text-[#D8DDE2] ${alignmentClass(
+                            className={`px-3.5 py-2 align-top leading-relaxed text-[var(--text-secondary)] ${alignmentClass(
                               block.alignments[cIdx]
                             )}`}
                           >
@@ -319,7 +321,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
             return (
               <p
                 key={key}
-                className="my-1.5 text-[13.5px] leading-relaxed text-[#D8DDE2]"
+                className="my-1.5 text-[13.5px] leading-relaxed text-[var(--text-secondary)]"
               >
                 {renderInlineMarkdown(block.text)}
               </p>

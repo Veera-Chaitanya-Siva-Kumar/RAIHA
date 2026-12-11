@@ -141,8 +141,8 @@ export function UploadModal({
           onClick={() => !isUploading && fileInputRef.current?.click()}
           className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-8 text-center transition-colors ${
             isDragging
-              ? "border-[#FFFFFF] bg-[#15191D]"
-              : "border-[#252A30] bg-[#0B0D10] hover:border-[#D8DDE2]/50 hover:bg-[#15191D]/60"
+              ? "border-[var(--border-active)] bg-[var(--bg-surface)]"
+              : "border-[var(--border-default)] bg-[var(--bg-recessed)] hover:border-[var(--border-active)]/50 hover:bg-[var(--bg-surface)]/60"
           }`}
         >
           <input
@@ -152,13 +152,13 @@ export function UploadModal({
             className="hidden"
             onChange={(e) => handleFiles(e.target.files)}
           />
-          <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full border border-[#252A30] bg-[#15191D] text-[#F5F5F5]">
+          <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)]">
             <Upload className="h-5 w-5" />
           </div>
-          <p className="text-sm font-medium text-[#F5F5F5]">
+          <p className="text-sm font-medium text-[var(--text-primary)]">
             Drop files here, or <span className="underline">browse</span>
           </p>
-          <p className="mt-1 text-xs text-[#858D96]">
+          <p className="mt-1 text-xs text-[var(--text-muted)]">
             Allowed: PDF, DOCX, DOC, TXT, MD, CSV, XLSX, FIG, JSON, PY, TS, JS
           </p>
         </div>
@@ -168,14 +168,14 @@ export function UploadModal({
             {selectedFiles.map((file, idx) => (
               <div
                 key={`${file.name}-${idx}`}
-                className="flex items-center justify-between rounded-lg border border-[#1D2227] bg-[#15191D] px-3 py-2 text-xs"
+                className="flex items-center justify-between rounded-lg border border-[var(--border-divider)] bg-[var(--bg-surface)] px-3 py-2 text-xs"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <FileUp className="h-4 w-4 shrink-0 text-[#B7BDC4]" />
-                  <span className="truncate font-medium text-[#F5F5F5]">
+                  <FileUp className="h-4 w-4 shrink-0 text-[var(--text-body)]" />
+                  <span className="truncate font-medium text-[var(--text-primary)]">
                     {file.name}
                   </span>
-                  <span className="shrink-0 text-[#858D96]">
+                  <span className="shrink-0 text-[var(--text-muted)]">
                     ({formatFileSize(file.size)})
                   </span>
                 </div>
@@ -184,7 +184,7 @@ export function UploadModal({
                     type="button"
                     onClick={() => removeFile(idx)}
                     aria-label={`Remove ${file.name}`}
-                    className="rounded p-1 text-[#858D96] hover:text-[#F5F5F5] cursor-pointer"
+                    className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -196,13 +196,13 @@ export function UploadModal({
 
         {isUploading && (
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] text-[#B7BDC4]">
+            <div className="flex items-center justify-between text-[11px] text-[var(--text-body)]">
               <span>Uploading to RAIHA storage...</span>
               <span>{uploadProgress}%</span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#1D2227]">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-divider)]">
               <div
-                className="h-full bg-[#FFFFFF] transition-all duration-150"
+                className="h-full bg-[var(--text-strong)] transition-all duration-150"
                 style={{ width: `${uploadProgress}%` }}
               />
             </div>
@@ -210,7 +210,7 @@ export function UploadModal({
         )}
 
         <div>
-          <label className="mb-1.5 block text-xs font-medium text-[#B7BDC4]">
+          <label className="mb-1.5 block text-xs font-medium text-[var(--text-body)]">
             Target Project
           </label>
           <Dropdown

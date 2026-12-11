@@ -7,6 +7,7 @@ import React, {
   useEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { INITIAL_CONVERSATIONS } from "@/data/chat";
@@ -33,6 +34,13 @@ import type {
   ProjectCreatePayload,
   ProjectUpdatePayload,
 } from "@/lib/api/types";
+import {
+  getThemeServerSnapshot,
+  readThemeFromStorage,
+  setActiveTheme,
+  subscribeTheme,
+  type ThemeMode,
+} from "@/lib/theme/themeUtils";
 import type {
   ActivityItem,
   AgentItem,
@@ -41,6 +49,7 @@ import type {
   ChatMessage,
   DocumentItem,
   NotificationItem,
+  PendingChatDispatch,
   ProjectItem,
   ToastMessage,
 } from "@/types";
@@ -89,6 +98,8 @@ interface AppContextValue {
     initialPrompt?: string,
     scope?: ChatConversationScope
   ) => string;
+  pendingChatDispatch: PendingChatDispatch | null;
+  acknowledgePendingChatDispatch: (dispatchId: string) => void;
   appendMessage: (conversationId: string, message: ChatMessage) => void;
   updateMessageFeedback: (
     conversationId: string,
@@ -105,8 +116,8 @@ interface AppContextValue {
   unreadNotificationsCount: number;
   markAllNotificationsRead: () => void;
 
-  surfaceContrast: "default" | "elevated";
-  toggleSurfaceContrast: () => void;
+  theme: ThemeMode;
+  toggleTheme: () => void;
 
   globalSearchOpen: boolean;
   setGlobalSearchOpen: (open: boolean) => void;
@@ -185,19 +196,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [activeConversationId, setActiveConversationId] = useState<string>(
     INITIAL_CONVERSATIONS[0].id
   );
+  const [pendingChatDispatch, setPendingChatDispatch] =
+    useState<PendingChatDispatch | null>(null);
   const lastOwnerRef = React.useRef<string | null>(activeUserId);
+  const lastDispatchRef = React.useRef<PendingChatDispatch | null>(null);
 
-  // Prevent conversation state leakage across user logouts or account switches
+  // Prevent conversation state or pending dispatch leakage across user logouts or account switches
   useEffect(() => {
     if (lastOwnerRef.current !== activeUserId) {
       lastOwnerRef.current = activeUserId;
+      lastDispatchRef.current = null;
+      setPendingChatDispatch(null);
       setConversations(INITIAL_CONVERSATIONS);
       setActiveConversationId(INITIAL_CONVERSATIONS[0].id);
     }
   }, [activeUserId]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [surfaceContrast, setSurfaceContrast] = useState<"default" | "elevated">(
-    "default"
+  const theme = useSyncExternalStore(
+    subscribeTheme,
+    readThemeFromStorage,
+    getThemeServerSnapshot
   );
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -485,10 +503,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [refreshDocuments, refreshProjects]
   );
 
+  const acknowledgePendingChatDispatch = useCallback((dispatchId: string) => {
+    setPendingChatDispatch((prev) =>
+      prev && prev.dispatchId === dispatchId ? null : prev
+    );
+  }, []);
+
   const createConversation = useCallback(
     (initialPrompt?: string, scope?: ChatConversationScope) => {
-      const id = `conv-${Date.now()}`;
       const trimmed = initialPrompt?.trim();
+      const normalizedScope: ChatConversationScope | undefined = scope
+        ? {
+            documentId: scope.documentId ?? null,
+            projectId: scope.projectId ?? null,
+          }
+        : undefined;
+
+      if (trimmed) {
+        const recent = lastDispatchRef.current;
+        const now = Date.now();
+        if (
+          recent &&
+          now - recent.createdAt < 800 &&
+          recent.question === trimmed &&
+          (recent.scope.documentId ?? null) === (normalizedScope?.documentId ?? null) &&
+          (recent.scope.projectId ?? null) === (normalizedScope?.projectId ?? null)
+        ) {
+          setActiveConversationId(recent.conversationId);
+          return recent.conversationId;
+        }
+      }
+
+      const id = `conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const title = trimmed
         ? trimmed.slice(0, 40) + (trimmed.length > 40 ? "..." : "")
         : "New AI Session";
@@ -497,8 +543,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         id,
         title,
         lastActivity: "Just now",
-        iconKey: scope?.documentId ? "document" : "chat",
-        scope,
+        iconKey: normalizedScope?.documentId ? "document" : "chat",
+        scope: normalizedScope,
         messages: trimmed
           ? [
               {
@@ -512,6 +558,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
       setConversations((prev) => [newConv, ...prev]);
       setActiveConversationId(id);
+
+      if (trimmed) {
+        const dispatch: PendingChatDispatch = {
+          dispatchId: `disp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          conversationId: id,
+          question: trimmed,
+          scope: {
+            documentId: normalizedScope?.documentId ?? null,
+            projectId: normalizedScope?.projectId ?? null,
+          },
+          createdAt: Date.now(),
+        };
+        lastDispatchRef.current = dispatch;
+        setPendingChatDispatch(dispatch);
+      }
       return id;
     },
     []
@@ -591,20 +652,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   }, []);
 
-  const toggleSurfaceContrast = useCallback(() => {
-    setSurfaceContrast((prev) => {
-      const next = prev === "default" ? "elevated" : "default";
-      if (typeof document !== "undefined") {
-        document.documentElement.setAttribute("data-surface", next);
-      }
-      addToast({
-        title:
-          next === "elevated"
-            ? "Elevated charcoal contrast enabled"
-            : "Obsidian dark theme active",
-        variant: "default",
-      });
-      return next;
+  const toggleTheme = useCallback(() => {
+    const current = readThemeFromStorage();
+    const next: ThemeMode = current === "dark" ? "light" : "dark";
+    setActiveTheme(next);
+    addToast({
+      title: next === "light" ? "Light mode enabled" : "Dark mode enabled",
+      variant: "default",
     });
   }, [addToast]);
 
@@ -639,14 +693,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     activeConversationId,
     setActiveConversationId,
     createConversation,
+    pendingChatDispatch,
+    acknowledgePendingChatDispatch,
     appendMessage,
     updateMessageFeedback,
     replaceAssistantMessage,
     notifications: effectiveNotifications,
     unreadNotificationsCount,
     markAllNotificationsRead,
-    surfaceContrast,
-    toggleSurfaceContrast,
+    theme,
+    toggleTheme,
     globalSearchOpen,
     setGlobalSearchOpen,
     isMobileSidebarOpen,

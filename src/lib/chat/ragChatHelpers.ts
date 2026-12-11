@@ -10,6 +10,24 @@ import type {
   ChatMessage,
 } from "../../types";
 
+export function sanitizeDocumentFilenameForPrompt(filename: string): string {
+  const cleaned = filename
+    .replace(/[\u0000-\u001F\u007F]+/g, " ")
+    .replace(/[<>`"]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "selected document";
+  return cleaned.slice(0, 180);
+}
+
+export function buildDocumentAnalysisPrompt(filename: string): string {
+  const safeName = sanitizeDocumentFilenameForPrompt(filename);
+  return (
+    `Analyze the document "${safeName}". Summarize its main content, explain its key ` +
+    "concepts, and identify its important findings. Cite the relevant document sections."
+  );
+}
+
 export function resolveRagFilterScope(
   attachments: ChatAttachment[],
   conversationScope?: ChatConversationScope

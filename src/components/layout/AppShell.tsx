@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   ArrowRight,
@@ -33,6 +33,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     conversations,
     setActiveConversationId,
     createConversation,
+    pendingChatDispatch,
+    acknowledgePendingChatDispatch,
     createProject,
     globalSearchOpen,
     setGlobalSearchOpen,
@@ -50,6 +52,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [projectFormError, setProjectFormError] = useState<string | null>(null);
 
   const isPublicRoute = PUBLIC_AUTH_ROUTES.includes(pathname);
+  const prevPathRef = useRef(pathname);
+
+  useEffect(() => {
+    const prevPath = prevPathRef.current;
+    prevPathRef.current = pathname;
+    if (
+      prevPath === "/ai-chat" &&
+      pathname !== "/ai-chat" &&
+      pendingChatDispatch
+    ) {
+      acknowledgePendingChatDispatch(pendingChatDispatch.dispatchId);
+    }
+  }, [acknowledgePendingChatDispatch, pathname, pendingChatDispatch]);
 
   useEffect(() => {
     if (!isPublicRoute && !isInitializing && !isAuthenticated) {
@@ -155,7 +170,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (isInitializing || !isAuthenticated) {
     return (
       <>
-        <div className="flex min-h-screen w-full items-center justify-center bg-[#080A0C] p-6">
+        <div className="flex min-h-screen w-full items-center justify-center bg-[var(--bg-main)] p-6">
           <div className="w-full max-w-md space-y-4">
             <Skeleton className="h-8 w-44" />
             <Skeleton className="h-32 w-full" />
@@ -171,7 +186,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-screen w-full bg-[#080A0C] text-[#F5F5F5]">
+    <div className="flex min-h-screen w-full bg-[var(--bg-main)] text-[var(--text-primary)]">
       <Sidebar />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -188,8 +203,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         maxWidthClass="max-w-xl"
       >
         <div className="space-y-4">
-          <div className="flex items-center gap-2.5 rounded-[10px] border border-[#252A30] bg-[#15191D] px-3.5 py-2.5">
-            <Search className="h-4 w-4 text-[#858D96]" />
+          <div className="flex items-center gap-2.5 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5">
+            <Search className="h-4 w-4 text-[var(--text-muted)]" />
             <input
               type="text"
               autoFocus
@@ -201,7 +216,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 }
               }}
               placeholder="Search documents, projects, or ask RAIHA..."
-              className="w-full bg-transparent text-sm text-[#F5F5F5] placeholder-[#858D96] focus:outline-none"
+              className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none"
             />
           </div>
 
@@ -209,19 +224,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={handleAskRaihaFromSearch}
-              className="flex w-full items-center justify-between rounded-[10px] border border-[#252A30] bg-[#15191D] px-3.5 py-2.5 text-left transition-colors hover:border-[#D8DDE2] cursor-pointer"
+              className="flex w-full items-center justify-between rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--border-active)] cursor-pointer"
             >
-              <span className="flex items-center gap-2.5 text-xs font-medium text-[#F5F5F5]">
-                <Sparkles className="h-4 w-4 text-[#FFFFFF]" />
+              <span className="flex items-center gap-2.5 text-xs font-medium text-[var(--text-primary)]">
+                <Sparkles className="h-4 w-4 text-[var(--text-strong)]" />
                 Ask RAIHA: &ldquo;{query.trim()}&rdquo;
               </span>
-              <ArrowRight className="h-3.5 w-3.5 text-[#858D96]" />
+              <ArrowRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             </button>
           )}
 
           {matchedRoutes.length > 0 && (
             <div>
-              <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-[#858D96]">
+              <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
                 Pages
               </p>
               <div className="space-y-1">
@@ -234,10 +249,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       setQuery("");
                       router.push(route.href);
                     }}
-                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs text-[#D8DDE2] hover:bg-[#15191D] cursor-pointer"
+                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] cursor-pointer"
                   >
                     <span>{route.label}</span>
-                    <ArrowRight className="h-3.5 w-3.5 text-[#858D96]" />
+                    <ArrowRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                   </button>
                 ))}
               </div>
@@ -245,12 +260,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
 
           <div>
-            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-[#858D96]">
+            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
               Documents
             </p>
             <div className="space-y-1">
               {matchedDocs.length === 0 ? (
-                <p className="px-2 py-2 text-xs text-[#858D96]">
+                <p className="px-2 py-2 text-xs text-[var(--text-muted)]">
                   No matching documents found.
                 </p>
               ) : (
@@ -263,13 +278,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       setQuery("");
                       router.push(`/documents?q=${encodeURIComponent(doc.name)}`);
                     }}
-                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs hover:bg-[#15191D] cursor-pointer"
+                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--bg-surface)] cursor-pointer"
                   >
-                    <span className="flex items-center gap-2.5 text-[#F5F5F5]">
-                      <FileText className="h-3.5 w-3.5 text-[#858D96]" />
+                    <span className="flex items-center gap-2.5 text-[var(--text-primary)]">
+                      <FileText className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                       {doc.name}
                     </span>
-                    <span className="text-[11px] text-[#858D96]">
+                    <span className="text-[11px] text-[var(--text-muted)]">
                       {doc.project} • {doc.sizeLabel}
                     </span>
                   </button>
@@ -279,12 +294,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div>
-            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-[#858D96]">
+            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
               Projects
             </p>
             <div className="space-y-1">
               {matchedProjects.length === 0 ? (
-                <p className="px-2 py-2 text-xs text-[#858D96]">
+                <p className="px-2 py-2 text-xs text-[var(--text-muted)]">
                   No matching projects found.
                 </p>
               ) : (
@@ -297,13 +312,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       setQuery("");
                       router.push(`/documents?project_id=${proj.id}`);
                     }}
-                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs hover:bg-[#15191D] cursor-pointer"
+                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--bg-surface)] cursor-pointer"
                   >
-                    <span className="flex items-center gap-2.5 text-[#F5F5F5]">
-                      <Folder className="h-3.5 w-3.5 text-[#858D96]" />
+                    <span className="flex items-center gap-2.5 text-[var(--text-primary)]">
+                      <Folder className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                       {proj.name}
                     </span>
-                    <ArrowRight className="h-3.5 w-3.5 text-[#858D96]" />
+                    <ArrowRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                   </button>
                 ))
               )}
@@ -311,7 +326,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div>
-            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-[#858D96]">
+            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
               Recent Chats (Preview)
             </p>
             <div className="space-y-1">
@@ -325,13 +340,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     setQuery("");
                     router.push("/ai-chat");
                   }}
-                  className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs hover:bg-[#15191D] cursor-pointer"
+                  className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs hover:bg-[var(--bg-surface)] cursor-pointer"
                 >
-                  <span className="flex items-center gap-2.5 text-[#F5F5F5]">
-                    <MessageSquareText className="h-3.5 w-3.5 text-[#858D96]" />
+                  <span className="flex items-center gap-2.5 text-[var(--text-primary)]">
+                    <MessageSquareText className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                     {chat.title}
                   </span>
-                  <span className="text-[11px] text-[#858D96]">
+                  <span className="text-[11px] text-[var(--text-muted)]">
                     {chat.lastActivity}
                   </span>
                 </button>
@@ -359,7 +374,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[#B7BDC4]">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-body)]">
               Project Name
             </label>
             <input
@@ -369,12 +384,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               value={projectName}
               onChange={(e) => setProjectName(e.target.value)}
               placeholder="e.g., RAIHA Core Architecture"
-              className="h-10 w-full rounded-[10px] border border-[#252A30] bg-[#15191D] px-3.5 text-sm text-[#F5F5F5] placeholder-[#858D96] focus:border-[#D8DDE2] focus:outline-none"
+              className="h-10 w-full rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--border-active)] focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[#B7BDC4]">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-body)]">
               Description (Optional)
             </label>
             <textarea
@@ -383,7 +398,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               value={projectDescription}
               onChange={(e) => setProjectDescription(e.target.value)}
               placeholder="Scope, key repositories, or knowledge domain..."
-              className="w-full rounded-[10px] border border-[#252A30] bg-[#15191D] p-3 text-sm text-[#F5F5F5] placeholder-[#858D96] focus:border-[#D8DDE2] focus:outline-none"
+              className="w-full rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-3 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--border-active)] focus:outline-none"
             />
           </div>
 

@@ -46,21 +46,21 @@ export function MessageBubble({
               {message.attachments.map((att, idx) => (
                 <span
                   key={`${att.name}-${idx}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#252A30] bg-[#15191D] px-2.5 py-1 text-[11px] text-[#D8DDE2]"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)]"
                 >
-                  <Paperclip className="h-3 w-3 text-[#858D96]" />
+                  <Paperclip className="h-3 w-3 text-[var(--text-muted)]" />
                   {att.name}
                 </span>
               ))}
             </div>
           )}
 
-          <div className="rounded-xl border border-[#252A30] bg-[#15191D] px-4 py-2.5 text-[13.5px] leading-relaxed text-[#F5F5F5]">
+          <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-2.5 text-[13.5px] leading-relaxed text-[var(--text-primary)]">
             {message.content}
           </div>
         </div>
 
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#252A30] bg-[#1D2227] text-[11px] font-semibold text-[#F5F5F5]">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-hover)] text-[11px] font-semibold text-[var(--text-primary)]">
           VC
         </div>
       </div>
@@ -92,32 +92,32 @@ export function MessageBubble({
   return (
     <div className="flex items-start gap-3">
       {/* Assistant Circular RAIHA Avatar */}
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#252A30] bg-[#080A0C] p-1.5">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-main)] p-1.5">
         <RaihaMiniMark className="w-full h-auto" />
       </div>
 
       {/* Structured Assistant Card */}
       <div className="min-w-0 flex-1 max-w-[92%]">
-        <div className="overflow-hidden rounded-xl border border-[#252A30] bg-[#12161A]">
+        <div className="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-card-chat)]">
           {introLine && (
-            <div className="border-b border-[#1D2227] bg-[#15191D] px-4 py-3 text-[13.5px] text-[#F5F5F5]">
+            <div className="border-b border-[var(--border-divider)] bg-[var(--bg-surface)] px-4 py-3 text-[13.5px] text-[var(--text-primary)]">
               {renderInlineMarkdown(introLine)}
             </div>
           )}
 
           <div className="px-4 py-3.5 sm:px-5 sm:py-4">
             {message.error ? (
-              <div className="rounded-lg border border-[#EF4444]/30 bg-[#15191D] px-3.5 py-3">
+              <div className="rounded-lg border border-[#EF4444]/30 bg-[var(--bg-surface)] px-3.5 py-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-2.5">
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#EF4444]" />
                     <div className="space-y-1">
-                      <p className="text-[13px] font-medium text-[#F5F5F5]">
+                      <p className="text-[13px] font-medium text-[var(--text-primary)]">
                         {message.error.message}
                       </p>
                       {typeof message.error.status === "number" &&
                         message.error.status > 0 && (
-                          <p className="text-[11px] text-[#858D96]">
+                          <p className="text-[11px] text-[var(--text-muted)]">
                             HTTP {message.error.status}
                           </p>
                         )}
@@ -130,7 +130,7 @@ export function MessageBubble({
                       type="button"
                       disabled={isGenerating}
                       onClick={() => onRetry(message)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#252A30] bg-[#101316] px-2.5 py-1 text-xs font-medium text-[#F5F5F5] transition-colors hover:border-[#D8DDE2]/60 hover:bg-[#1D2227] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-active)]/60 hover:bg-[var(--bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <RotateCw className="h-3 w-3" />
                       <span>Retry</span>
@@ -148,8 +148,8 @@ export function MessageBubble({
                     message.grounding.groundingStatus === "partially_grounded" ||
                     message.grounding.warnings.length > 0 ||
                     message.grounding.rejectedCitationIds.length > 0) && (
-                    <div className="mt-3.5 rounded-lg border border-[#252A30] bg-[#15191D] px-3.5 py-2.5 text-xs">
-                      <div className="flex items-center gap-2 font-medium text-[#F5F5F5]">
+                    <div className="mt-3.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs">
+                      <div className="flex items-center gap-2 font-medium text-[var(--text-primary)]">
                         <span className="h-1.5 w-1.5 rounded-full bg-[#F59E0B]" />
                         <span>
                           {message.grounding.insufficientEvidence
@@ -158,19 +158,19 @@ export function MessageBubble({
                         </span>
                       </div>
                       {message.grounding.insufficientEvidence && (
-                        <p className="mt-1 text-[11.5px] leading-relaxed text-[#B7BDC4]">
+                        <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--text-body)]">
                           The uploaded or selected documents did not provide enough verified information to fully answer this question.
                         </p>
                       )}
                       {message.grounding.warnings.length > 0 && (
-                        <ul className="mt-1.5 space-y-0.5 text-[11px] text-[#858D96]">
+                        <ul className="mt-1.5 space-y-0.5 text-[11px] text-[var(--text-muted)]">
                           {message.grounding.warnings.map((warning, idx) => (
                             <li key={`${warning}-${idx}`}>• {warning}</li>
                           ))}
                         </ul>
                       )}
                       {message.grounding.rejectedCitationIds.length > 0 && (
-                        <p className="mt-1 text-[11px] text-[#858D96]">
+                        <p className="mt-1 text-[11px] text-[var(--text-muted)]">
                           Unverified references excluded:{" "}
                           {message.grounding.rejectedCitationIds.join(", ")}
                         </p>
@@ -179,8 +179,8 @@ export function MessageBubble({
                   )}
 
                 {message.citations && message.citations.length > 0 && (
-                  <div className="mt-3.5 border-t border-[#1D2227] pt-3">
-                    <p className="mb-2 text-[10.5px] font-medium uppercase tracking-wider text-[#858D96]">
+                  <div className="mt-3.5 border-t border-[var(--border-divider)] pt-3">
+                    <p className="mb-2 text-[10.5px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
                       Verified Sources ({message.citations.length})
                     </p>
                     <div className="flex flex-wrap gap-2">
@@ -195,21 +195,21 @@ export function MessageBubble({
                         return (
                           <div
                             key={`${cit.citationId}-${cit.chunkId}`}
-                            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#252A30] bg-[#15191D] px-2.5 py-1 text-[11px] text-[#B7BDC4]"
+                            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--text-body)]"
                           >
-                            <FileText className="h-3 w-3 shrink-0 text-[#858D96]" />
-                            <span className="font-mono text-[10.5px] font-medium text-[#F5F5F5]">
+                            <FileText className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                            <span className="font-mono text-[10.5px] font-medium text-[var(--text-primary)]">
                               [{cit.citationId}]
                             </span>
-                            <span className="truncate font-medium text-[#D8DDE2]">
+                            <span className="truncate font-medium text-[var(--text-secondary)]">
                               {cit.documentName}
                             </span>
                             {pageLabel && (
-                              <span className="shrink-0 text-[#858D96]">
+                              <span className="shrink-0 text-[var(--text-muted)]">
                                 · {pageLabel}
                               </span>
                             )}
-                            <span className="shrink-0 text-[#858D96]">
+                            <span className="shrink-0 text-[var(--text-muted)]">
                               · Chunk {cit.chunkIndex}
                             </span>
                           </div>
@@ -222,13 +222,13 @@ export function MessageBubble({
             )}
 
             {/* Action toolbar */}
-            <div className="mt-4 flex items-center gap-3 border-t border-[#1D2227] pt-3 text-[#858D96]">
+            <div className="mt-4 flex items-center gap-3 border-t border-[var(--border-divider)] pt-3 text-[var(--text-muted)]">
               <button
                 type="button"
                 onClick={handleCopy}
                 title="Copy response"
                 aria-label="Copy response"
-                className="rounded p-1 transition-colors hover:bg-[#1D2227] hover:text-[#F5F5F5] cursor-pointer"
+                className="rounded p-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 {copied ? (
                   <Check className="h-3.5 w-3.5 text-[#10B981]" />
@@ -247,10 +247,10 @@ export function MessageBubble({
                 }
                 title="Helpful response"
                 aria-label="Helpful response"
-                className={`rounded p-1 transition-colors hover:bg-[#1D2227] cursor-pointer ${
+                className={`rounded p-1 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
                   message.feedback === "up"
                     ? "text-[#10B981]"
-                    : "hover:text-[#F5F5F5]"
+                    : "hover:text-[var(--text-primary)]"
                 }`}
               >
                 <ThumbsUp className="h-3.5 w-3.5" />
@@ -266,10 +266,10 @@ export function MessageBubble({
                 }
                 title="Unhelpful response"
                 aria-label="Unhelpful response"
-                className={`rounded p-1 transition-colors hover:bg-[#1D2227] cursor-pointer ${
+                className={`rounded p-1 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
                   message.feedback === "down"
                     ? "text-[#EF4444]"
-                    : "hover:text-[#F5F5F5]"
+                    : "hover:text-[var(--text-primary)]"
                 }`}
               >
                 <ThumbsDown className="h-3.5 w-3.5" />
@@ -281,7 +281,7 @@ export function MessageBubble({
                 onClick={() => onRegenerate(message.id)}
                 title="Regenerate response"
                 aria-label="Regenerate response"
-                className="rounded p-1 transition-colors hover:bg-[#1D2227] hover:text-[#F5F5F5] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                className="rounded p-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 <RotateCw className="h-3.5 w-3.5" />
               </button>

@@ -46,17 +46,17 @@ export function DocumentInsightsChart() {
   const hasData = documentsTotal > 0;
   const chartData = hasData
     ? slices.filter((s) => s.value > 0)
-    : [{ name: "Empty", value: 1, color: "#1D2227" }];
+    : [{ name: "Empty", value: 1, color: "var(--chart-empty)" }];
 
   return (
     <Card className="flex h-full flex-col p-5">
       <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-[15px] font-semibold text-[#F5F5F5]">
+        <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
           Document Insights
         </h2>
         <Link
           href="/documents"
-          className="text-xs font-medium text-[#858D96] transition-colors hover:text-[#F5F5F5]"
+          className="text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
         >
           View All
         </Link>
@@ -87,13 +87,13 @@ export function DocumentInsightsChart() {
                 {hasData && (
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: "#101316",
-                      borderColor: "#252A30",
+                      backgroundColor: "var(--bg-card)",
+                      borderColor: "var(--border-default)",
                       borderRadius: "8px",
                       fontSize: "12px",
-                      color: "#F5F5F5",
+                      color: "var(--text-primary)",
                     }}
-                    itemStyle={{ color: "#F5F5F5" }}
+                    itemStyle={{ color: "var(--text-primary)" }}
                   />
                 )}
               </PieChart>
@@ -103,10 +103,10 @@ export function DocumentInsightsChart() {
           )}
 
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-            <span className="text-[22px] font-semibold leading-none text-[#F5F5F5]">
+            <span className="text-[22px] font-semibold leading-none text-[var(--text-primary)]">
               {documentsTotal}
             </span>
-            <span className="mt-1 text-[10px] font-medium text-[#858D96]">
+            <span className="mt-1 text-[10px] font-medium text-[var(--text-muted)]">
               Total Documents
             </span>
           </div>
@@ -118,14 +118,14 @@ export function DocumentInsightsChart() {
               key={slice.name}
               className="flex items-center justify-between text-xs"
             >
-              <span className="flex items-center gap-2 text-[#D8DDE2]">
+              <span className="flex items-center gap-2 text-[var(--text-secondary)]">
                 <span
                   className="h-2.5 w-2.5 rounded-full shrink-0"
                   style={{ backgroundColor: slice.color }}
                 />
                 <span>{slice.name}</span>
               </span>
-              <span className="font-medium tabular-nums text-[#F5F5F5]">
+              <span className="font-medium tabular-nums text-[var(--text-primary)]">
                 {slice.value}
               </span>
             </div>

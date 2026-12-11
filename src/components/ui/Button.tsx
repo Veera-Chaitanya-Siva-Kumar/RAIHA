@@ -13,13 +13,15 @@ export function Button({
   ...props
 }: ButtonProps) {
   const base =
-    "inline-flex items-center justify-center gap-2 font-medium transition-colors rounded-[10px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[#D8DDE2] disabled:opacity-45 disabled:pointer-events-none cursor-pointer whitespace-nowrap";
+    "inline-flex items-center justify-center gap-2 font-medium transition-colors rounded-[10px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--border-active)] disabled:opacity-45 disabled:pointer-events-none cursor-pointer whitespace-nowrap";
 
   const variants: Record<NonNullable<ButtonProps["variant"]>, string> = {
-    primary: "bg-[#FFFFFF] text-[#080A0C] hover:bg-[#E5E8EB]",
+    primary:
+      "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)]",
     secondary:
-      "bg-[#101316] text-[#F5F5F5] border border-[#252A30] hover:bg-[#15191D] hover:border-[#363D45]",
-    ghost: "bg-transparent text-[#B7BDC4] hover:bg-[#15191D] hover:text-[#F5F5F5]",
+      "bg-[var(--bg-card)] text-[var(--text-primary)] border border-[var(--border-default)] hover:bg-[var(--bg-surface)] hover:border-[var(--border-hover)]",
+    ghost:
+      "bg-transparent text-[var(--text-body)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]",
     danger:
       "bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/35 hover:bg-[#EF4444]/25",
   };

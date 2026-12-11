@@ -141,6 +141,14 @@ export interface ChatConversation {
   scope?: ChatConversationScope;
 }
 
+export interface PendingChatDispatch {
+  dispatchId: string;
+  conversationId: string;
+  question: string;
+  scope: ChatConversationScope;
+  createdAt: number;
+}
+
 export interface NotificationItem {
   id: string;
   title: string;

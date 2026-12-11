@@ -34,17 +34,17 @@ export default function DashboardPage() {
       {/* Page Header Row */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#F5F5F5]">
+          <h1 className="text-[24px] sm:text-[26px] font-semibold tracking-tight text-[var(--text-primary)]">
             Welcome back, {user?.full_name ?? "Developer"}
           </h1>
-          <p className="mt-0.5 text-[13.5px] text-[#858D96]">
+          <p className="mt-0.5 text-[13.5px] text-[var(--text-muted)]">
             Let&apos;s build, analyze and automate with RAIHA.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="inline-flex h-10 items-center gap-2.5 rounded-[10px] border border-[#252A30] bg-[#101316] px-4 text-[13px] font-medium text-[#D8DDE2]">
-            <Calendar className="h-4 w-4 text-[#B7BDC4]" />
+          <div className="inline-flex h-10 items-center gap-2.5 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-card)] px-4 text-[13px] font-medium text-[var(--text-secondary)]">
+            <Calendar className="h-4 w-4 text-[var(--text-body)]" />
             <span>{dateLabel}</span>
           </div>
 

@@ -9,7 +9,7 @@ export function Card({ className = "", children, ref, ...props }: CardProps) {
   return (
     <div
       ref={ref}
-      className={`rounded-xl border border-[#1D2227] bg-[#101316] ${className}`}
+      className={`rounded-xl border border-[var(--border-divider)] bg-[var(--bg-card)] ${className}`}
       {...props}
     >
       {children}

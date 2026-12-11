@@ -10,11 +10,11 @@ const TONE_CLASSES: Record<
   { container: string; dot: string }
 > = {
   neutral: {
-    container: "border-[#252A30] bg-[#15191D] text-[#B7BDC4]",
-    dot: "bg-[#858D96]",
+    container: "border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-body)]",
+    dot: "bg-[var(--text-muted)]",
   },
   info: {
-    container: "border-[#3B82F6]/35 bg-[#3B82F6]/10 text-[#93C5FD]",
+    container: "border-[#3B82F6]/35 bg-[#3B82F6]/10 text-[var(--status-info-text)]",
     dot: "bg-[#3B82F6]",
   },
   success: {

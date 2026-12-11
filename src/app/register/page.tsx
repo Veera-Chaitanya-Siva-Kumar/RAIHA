@@ -66,21 +66,21 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="flex min-h-screen w-full items-center justify-center bg-[#080A0C] px-4 py-10">
+    <div className="flex min-h-screen w-full items-center justify-center bg-[var(--bg-main)] px-4 py-10">
       <div className="w-full max-w-[420px] space-y-6">
         <div className="flex flex-col items-center text-center">
           <RaihaWordmark size="sm" />
-          <p className="mt-2 text-xs text-[#858D96]">
+          <p className="mt-2 text-xs text-[var(--text-muted)]">
             The Arcane Intelligence Core — Enterprise AI Operating System
           </p>
         </div>
 
         <Card className="p-6 sm:p-7">
           <div className="mb-5">
-            <h1 className="text-xl font-semibold tracking-tight text-[#F5F5F5]">
+            <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">
               Create your account
             </h1>
-            <p className="mt-1 text-xs text-[#858D96]">
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
               Provision your personal RAIHA developer workspace.
             </p>
           </div>
@@ -96,12 +96,12 @@ export default function RegisterPage() {
             <div>
               <label
                 htmlFor="reg-name"
-                className="mb-1.5 block text-xs font-medium text-[#B7BDC4]"
+                className="mb-1.5 block text-xs font-medium text-[var(--text-body)]"
               >
                 Full Name
               </label>
               <div className="relative">
-                <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#858D96]" />
+                <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
                 <input
                   id="reg-name"
                   type="text"
@@ -110,7 +110,7 @@ export default function RegisterPage() {
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="Veera Chaitanya"
-                  className="h-10 w-full rounded-[10px] border border-[#252A30] bg-[#15191D] pl-10 pr-3.5 text-sm text-[#F5F5F5] placeholder-[#858D96] focus:border-[#D8DDE2] focus:outline-none"
+                  className="h-10 w-full rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] pl-10 pr-3.5 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--border-active)] focus:outline-none"
                 />
               </div>
             </div>
@@ -118,12 +118,12 @@ export default function RegisterPage() {
             <div>
               <label
                 htmlFor="reg-email"
-                className="mb-1.5 block text-xs font-medium text-[#B7BDC4]"
+                className="mb-1.5 block text-xs font-medium text-[var(--text-body)]"
               >
                 Work Email
               </label>
               <div className="relative">
-                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#858D96]" />
+                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
                 <input
                   id="reg-email"
                   type="email"
@@ -132,7 +132,7 @@ export default function RegisterPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@enterprise.com"
-                  className="h-10 w-full rounded-[10px] border border-[#252A30] bg-[#15191D] pl-10 pr-3.5 text-sm text-[#F5F5F5] placeholder-[#858D96] focus:border-[#D8DDE2] focus:outline-none"
+                  className="h-10 w-full rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] pl-10 pr-3.5 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--border-active)] focus:outline-none"
                 />
               </div>
             </div>
@@ -140,12 +140,12 @@ export default function RegisterPage() {
             <div>
               <label
                 htmlFor="reg-password"
-                className="mb-1.5 block text-xs font-medium text-[#B7BDC4]"
+                className="mb-1.5 block text-xs font-medium text-[var(--text-body)]"
               >
                 Password
               </label>
               <div className="relative">
-                <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#858D96]" />
+                <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
                 <input
                   id="reg-password"
                   type="password"
@@ -154,7 +154,7 @@ export default function RegisterPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Min. 8 chars, letters & numbers"
-                  className="h-10 w-full rounded-[10px] border border-[#252A30] bg-[#15191D] pl-10 pr-3.5 text-sm text-[#F5F5F5] placeholder-[#858D96] focus:border-[#D8DDE2] focus:outline-none"
+                  className="h-10 w-full rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] pl-10 pr-3.5 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--border-active)] focus:outline-none"
                 />
               </div>
             </div>
@@ -171,11 +171,11 @@ export default function RegisterPage() {
             </Button>
           </form>
 
-          <div className="mt-5 border-t border-[#1D2227] pt-4 text-center text-xs text-[#858D96]">
+          <div className="mt-5 border-t border-[var(--border-divider)] pt-4 text-center text-xs text-[var(--text-muted)]">
             Already have an account?{" "}
             <Link
               href="/login"
-              className="font-medium text-[#F5F5F5] hover:underline"
+              className="font-medium text-[var(--text-primary)] hover:underline"
             >
               Sign in
             </Link>

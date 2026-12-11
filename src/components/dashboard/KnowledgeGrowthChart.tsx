@@ -76,7 +76,7 @@ export function KnowledgeGrowthChart() {
   return (
     <Card className="flex h-full flex-col p-5">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-[15px] font-semibold text-[#F5F5F5]">
+        <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
           Document Corpus Growth
         </h2>
 
@@ -93,11 +93,11 @@ export function KnowledgeGrowthChart() {
       </div>
 
       <div className="relative h-[185px] w-full flex-1">
-        <div className="pointer-events-none absolute right-2 top-1 z-10 rounded-md border border-[#252A30] bg-[#15191D]/95 px-2.5 py-1 text-center shadow-md">
-          <p className="text-[12px] font-semibold leading-tight text-[#F5F5F5]">
+        <div className="pointer-events-none absolute right-2 top-1 z-10 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)]/95 px-2.5 py-1 text-center shadow-md">
+          <p className="text-[12px] font-semibold leading-tight text-[var(--text-primary)]">
             {documentsTotal}
           </p>
-          <p className="text-[9.5px] leading-tight text-[#858D96]">Docs</p>
+          <p className="text-[9.5px] leading-tight text-[var(--text-muted)]">Docs</p>
         </div>
 
         {mounted ? (
@@ -108,28 +108,28 @@ export function KnowledgeGrowthChart() {
             >
               <defs>
                 <linearGradient id="kb-area-fill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#FFFFFF" stopOpacity={0.22} />
-                  <stop offset="100%" stopColor="#FFFFFF" stopOpacity={0.0} />
+                  <stop offset="0%" stopColor="var(--chart-stroke)" stopOpacity={0.2} />
+                  <stop offset="100%" stopColor="var(--chart-stroke)" stopOpacity={0.0} />
                 </linearGradient>
               </defs>
 
               <CartesianGrid
-                stroke="#1D2227"
+                stroke="var(--chart-grid)"
                 strokeDasharray="0"
                 vertical={false}
               />
 
               <XAxis
                 dataKey="date"
-                stroke="#858D96"
-                tick={{ fill: "#858D96", fontSize: 11 }}
+                stroke="var(--text-muted)"
+                tick={{ fill: "var(--text-muted)", fontSize: 11 }}
                 axisLine={false}
                 tickLine={false}
               />
 
               <YAxis
-                stroke="#858D96"
-                tick={{ fill: "#858D96", fontSize: 11 }}
+                stroke="var(--text-muted)"
+                tick={{ fill: "var(--text-muted)", fontSize: 11 }}
                 axisLine={false}
                 tickLine={false}
                 allowDecimals={false}
@@ -138,31 +138,31 @@ export function KnowledgeGrowthChart() {
 
               <Tooltip
                 contentStyle={{
-                  backgroundColor: "#101316",
-                  borderColor: "#252A30",
+                  backgroundColor: "var(--bg-card)",
+                  borderColor: "var(--border-default)",
                   borderRadius: "8px",
                   fontSize: "12px",
-                  color: "#F5F5F5",
+                  color: "var(--text-primary)",
                 }}
                 formatter={(value) => {
                   const num =
                     typeof value === "number" ? value : Number(value ?? 0);
                   return [`${num} Documents`, "Corpus"];
                 }}
-                labelStyle={{ color: "#858D96" }}
+                labelStyle={{ color: "var(--text-muted)" }}
               />
 
               <Area
                 type="monotone"
                 dataKey="count"
-                stroke="#FFFFFF"
+                stroke="var(--chart-stroke)"
                 strokeWidth={2}
                 fill="url(#kb-area-fill)"
-                dot={{ r: 3.5, fill: "#FFFFFF", strokeWidth: 0 }}
+                dot={{ r: 3.5, fill: "var(--chart-stroke)", strokeWidth: 0 }}
                 activeDot={{
                   r: 5,
-                  fill: "#FFFFFF",
-                  stroke: "#080A0C",
+                  fill: "var(--chart-stroke)",
+                  stroke: "var(--chart-dot-stroke)",
                   strokeWidth: 2,
                 }}
               />

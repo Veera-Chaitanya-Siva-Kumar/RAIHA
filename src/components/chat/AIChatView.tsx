@@ -43,12 +43,15 @@ function AIChatWorkspace() {
     activeConversationId,
     setActiveConversationId,
     createConversation,
+    pendingChatDispatch,
+    acknowledgePendingChatDispatch,
     appendMessage,
     updateMessageFeedback,
     replaceAssistantMessage,
     documents,
     addToast,
   } = useApp();
+  const { isAuthenticated, isInitializing } = useAuth();
 
   const [historyOpen, setHistoryOpen] = useState(true);
   const [input, setInput] = useState("");
@@ -65,7 +68,6 @@ function AIChatWorkspace() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
-  const autoTriggeredRef = useRef<Set<string>>(new Set());
 
   const activeConversation = useMemo(
     () =>
@@ -182,23 +184,42 @@ function AIChatWorkspace() {
     [addToast, appendMessage, generatingConvId, replaceAssistantMessage]
   );
 
-  // Automatically execute RAG for newly initiated conversations created with an initial prompt
+  // Consume explicit pending chat dispatch once AIChatWorkspace is mounted & authenticated
   useEffect(() => {
-    const msgs = activeConversation.messages;
-    if (msgs.length !== 1 || msgs[0].role !== "user" || isGenerating) return;
-    const firstMsg = msgs[0];
-    if (autoTriggeredRef.current.has(firstMsg.id)) return;
-    autoTriggeredRef.current.add(firstMsg.id);
+    if (
+      !pendingChatDispatch ||
+      pendingChatDispatch.conversationId !== activeConversation.id ||
+      !isAuthenticated ||
+      isInitializing ||
+      isGenerating ||
+      inFlightRef.current
+    ) {
+      return;
+    }
 
-    void executeRagRequest({
-      convId: activeConversation.id,
-      question: firstMsg.content,
-      scope: {
-        documentId: activeConversation.scope?.documentId ?? null,
-        projectId: activeConversation.scope?.projectId ?? null,
-      },
+    const dispatch = pendingChatDispatch;
+    const frameId = window.requestAnimationFrame(() => {
+      if (!mountedRef.current || inFlightRef.current) return;
+      acknowledgePendingChatDispatch(dispatch.dispatchId);
+      void executeRagRequest({
+        convId: dispatch.conversationId,
+        question: dispatch.question,
+        scope: dispatch.scope,
+      });
     });
-  }, [activeConversation, executeRagRequest, isGenerating]);
+
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [
+    acknowledgePendingChatDispatch,
+    activeConversation.id,
+    executeRagRequest,
+    isAuthenticated,
+    isGenerating,
+    isInitializing,
+    pendingChatDispatch,
+  ]);
 
   const sendMessage = useCallback(
     (textOverride?: string) => {
@@ -220,7 +241,6 @@ function AIChatWorkspace() {
         attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
       };
 
-      autoTriggeredRef.current.add(userMsg.id);
       appendMessage(convId, userMsg);
       if (!textOverride) setInput("");
       setAttachments([]);
@@ -329,14 +349,14 @@ function AIChatWorkspace() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex items-center gap-2.5">
-            <h1 className="text-[24px] sm:text-[26px] font-semibold tracking-tight text-[#F5F5F5]">
+            <h1 className="text-[24px] sm:text-[26px] font-semibold tracking-tight text-[var(--text-primary)]">
               AI Assistant
             </h1>
-            <span className="rounded-md border border-[#252A30] bg-[#101316] px-2 py-0.5 text-[10.5px] font-medium text-[#858D96]">
+            <span className="rounded-md border border-[var(--border-default)] bg-[var(--bg-card)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)]">
               Grounded RAG • Phase 3
             </span>
           </div>
-          <p className="mt-0.5 text-[13.5px] text-[#858D96]">
+          <p className="mt-0.5 text-[13.5px] text-[var(--text-muted)]">
             Ask questions, analyze documents, explore code or get intelligent
             insights.
           </p>
@@ -359,14 +379,14 @@ function AIChatWorkspace() {
             variant="secondary"
             onClick={() => setHistoryOpen((prev) => !prev)}
           >
-            <History className="h-4 w-4 text-[#B7BDC4]" />
+            <History className="h-4 w-4 text-[var(--text-body)]" />
             <span>History</span>
           </Button>
         </div>
       </div>
 
       {/* Main Split Chat Workspace */}
-      <Card className="flex min-h-[580px] lg:h-[calc(100vh-195px)] flex-col overflow-hidden bg-[#0C0E11] lg:flex-row">
+      <Card className="flex min-h-[580px] lg:h-[calc(100vh-195px)] flex-col overflow-hidden bg-[var(--bg-chat-panel)] lg:flex-row">
         {historyOpen && (
           <RecentChatsSidebar
             conversations={conversations}
@@ -377,18 +397,18 @@ function AIChatWorkspace() {
         )}
 
         {/* Right Conversation Workspace */}
-        <div className="flex min-w-0 flex-1 flex-col bg-[#0A0C0F]">
+        <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg-chat-body)]">
           {/* Scrollable Messages */}
           <div className="flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-6">
             {activeConversation.messages.length === 0 ? (
               <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center px-4">
-                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-[#252A30] bg-[#101316] p-2">
+                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-card)] p-2">
                   <RaihaMiniMark className="w-full h-auto" />
                 </div>
-                <h3 className="text-base font-semibold text-[#F5F5F5]">
+                <h3 className="text-base font-semibold text-[var(--text-primary)]">
                   Ready to assist with RAIHA
                 </h3>
-                <p className="mt-1 max-w-md text-xs leading-relaxed text-[#858D96]">
+                <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--text-muted)]">
                   Ask a question below, attach a file, or pick one of the quick
                   actions to analyze documents and code.
                 </p>
@@ -416,11 +436,11 @@ function AIChatWorkspace() {
 
             {generatingConvId === activeConversation.id && (
               <div className="flex items-start gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#252A30] bg-[#080A0C] p-1.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-main)] p-1.5">
                   <RaihaMiniMark className="w-full h-auto" />
                 </div>
-                <div className="inline-flex items-center gap-2 rounded-xl border border-[#252A30] bg-[#12161A] px-4 py-3 text-xs text-[#B7BDC4]">
-                  <Sparkles className="h-3.5 w-3.5 animate-pulse text-[#FFFFFF]" />
+                <div className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-card-chat)] px-4 py-3 text-xs text-[var(--text-body)]">
+                  <Sparkles className="h-3.5 w-3.5 animate-pulse text-[var(--text-strong)]" />
                   <span>RAIHA is retrieving grounded insights...</span>
                 </div>
               </div>
@@ -430,17 +450,17 @@ function AIChatWorkspace() {
           </div>
 
           {/* Bottom Composer + Quick Actions */}
-          <div className="border-t border-[#1D2227] bg-[#0B0D10] p-4 sm:px-6">
+          <div className="border-t border-[var(--border-divider)] bg-[var(--bg-recessed)] p-4 sm:px-6">
             {attachments.length > 0 && (
               <div className="mb-2.5 flex flex-wrap gap-2">
                 {attachments.map((att, idx) => (
                   <span
                     key={`${att.name}-${idx}`}
-                    className="inline-flex items-center gap-2 rounded-lg border border-[#252A30] bg-[#15191D] px-2.5 py-1 text-xs text-[#F5F5F5]"
+                    className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
                   >
-                    <FileText className="h-3.5 w-3.5 text-[#858D96]" />
+                    <FileText className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                     <span>{att.name}</span>
-                    <span className="text-[10px] text-[#858D96]">
+                    <span className="text-[10px] text-[var(--text-muted)]">
                       {att.size}
                     </span>
                     <button
@@ -449,7 +469,7 @@ function AIChatWorkspace() {
                         setAttachments((prev) => prev.filter((_, i) => i !== idx))
                       }
                       aria-label={`Remove ${att.name}`}
-                      className="text-[#858D96] hover:text-[#FFFFFF] cursor-pointer"
+                      className="text-[var(--text-muted)] hover:text-[var(--text-strong)] cursor-pointer"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -459,7 +479,7 @@ function AIChatWorkspace() {
             )}
 
             {/* Message Input Bar */}
-            <div className="flex items-end gap-2 rounded-xl border border-[#252A30] bg-[#15191D] px-3.5 py-2.5 focus-within:border-[#D8DDE2]">
+            <div className="flex items-end gap-2 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 focus-within:border-[var(--border-active)]">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -473,7 +493,7 @@ function AIChatWorkspace() {
                 onClick={() => fileInputRef.current?.click()}
                 title="Attach file"
                 aria-label="Attach file"
-                className="mb-0.5 rounded-lg p-1.5 text-[#858D96] transition-colors hover:bg-[#1D2227] hover:text-[#F5F5F5] cursor-pointer"
+                className="mb-0.5 rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <Paperclip className="h-4 w-4" />
               </button>
@@ -489,7 +509,7 @@ function AIChatWorkspace() {
                   }
                 }}
                 placeholder="Ask RAIHA anything..."
-                className="max-h-32 min-h-[28px] flex-1 resize-none bg-transparent py-1 text-[13.5px] text-[#F5F5F5] placeholder-[#858D96] focus:outline-none"
+                className="max-h-32 min-h-[28px] flex-1 resize-none bg-transparent py-1 text-[13.5px] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none"
               />
 
               <button
@@ -497,7 +517,7 @@ function AIChatWorkspace() {
                 disabled={!input.trim() || isGenerating}
                 onClick={() => sendMessage()}
                 aria-label="Send message"
-                className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#FFFFFF] text-[#080A0C] transition-colors hover:bg-[#E5E8EB] disabled:bg-[#252A30] disabled:text-[#858D96] cursor-pointer disabled:cursor-not-allowed"
+                className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] transition-colors hover:bg-[var(--btn-primary-hover)] disabled:bg-[var(--border-default)] disabled:text-[var(--text-muted)] cursor-pointer disabled:cursor-not-allowed"
               >
                 <Send className="h-4 w-4" />
               </button>
@@ -514,7 +534,7 @@ function AIChatWorkspace() {
                   type="button"
                   disabled={isGenerating}
                   onClick={() => sendMessage(action.prompt)}
-                  className="rounded-lg border border-[#252A30] bg-[#101316] px-3 py-1.5 text-xs font-medium text-[#D8DDE2] transition-colors hover:border-[#D8DDE2]/60 hover:bg-[#15191D] hover:text-[#FFFFFF] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  className="rounded-lg border border-[var(--border-default)] bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-active)]/60 hover:bg-[var(--bg-surface)] hover:text-[var(--text-strong)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {action.label}
                 </button>
@@ -525,14 +545,14 @@ function AIChatWorkspace() {
                 onClick={() => setContextPickerOpen((prev) => !prev)}
                 title="Attach workspace document context"
                 aria-label="Attach workspace document context"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#252A30] bg-[#101316] text-[#D8DDE2] transition-colors hover:border-[#D8DDE2]/60 hover:bg-[#15191D] cursor-pointer"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-default)] bg-[var(--bg-card)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-active)]/60 hover:bg-[var(--bg-surface)] cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
               </button>
 
               {contextPickerOpen && (
-                <div className="absolute bottom-10 right-0 z-30 w-64 rounded-xl border border-[#252A30] bg-[#101316] p-2 shadow-2xl">
-                  <p className="px-2 py-1 text-[11px] font-medium text-[#858D96]">
+                <div className="absolute bottom-10 right-0 z-30 w-64 rounded-xl border border-[var(--border-default)] bg-[var(--bg-card)] p-2 shadow-2xl">
+                  <p className="px-2 py-1 text-[11px] font-medium text-[var(--text-muted)]">
                     Attach Document Context
                   </p>
                   <div className="mt-1 max-h-48 space-y-0.5 overflow-y-auto">
@@ -553,10 +573,10 @@ function AIChatWorkspace() {
                           ]);
                           setContextPickerOpen(false);
                         }}
-                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-[#D8DDE2] hover:bg-[#15191D] cursor-pointer"
+                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] cursor-pointer"
                       >
                         <span className="truncate">{doc.name}</span>
-                        <span className="ml-2 shrink-0 text-[10px] text-[#858D96]">
+                        <span className="ml-2 shrink-0 text-[10px] text-[var(--text-muted)]">
                           {doc.type}
                         </span>
                       </button>

@@ -14,7 +14,7 @@ import { useApp } from "@/context/AppContext";
 import type { AgentItem } from "@/types";
 
 function AgentIcon({ iconKey }: { iconKey: AgentItem["iconKey"] }) {
-  const cls = "h-4 w-4 text-[#D8DDE2]";
+  const cls = "h-4 w-4 text-[var(--text-secondary)]";
   switch (iconKey) {
     case "triage":
       return <Waypoints className={cls} />;
@@ -34,16 +34,16 @@ export function ActiveAgentsCard() {
     <Card className="flex h-full flex-col p-5">
       <div className="mb-4 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <h2 className="text-[15px] font-semibold text-[#F5F5F5]">
+          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
             Active Agents
           </h2>
-          <span className="rounded border border-[#252A30] bg-[#15191D] px-1.5 py-0.5 text-[10px] font-medium text-[#858D96]">
+          <span className="rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
             Phase 3
           </span>
         </div>
         <Link
           href="/agents"
-          className="text-xs font-medium text-[#858D96] transition-colors hover:text-[#F5F5F5]"
+          className="text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
         >
           Manage
         </Link>
@@ -56,14 +56,14 @@ export function ActiveAgentsCard() {
             className="flex w-full items-center justify-between gap-2.5 rounded-lg px-1 py-1"
           >
             <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#252A30] bg-[#15191D]">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)]">
                 <AgentIcon iconKey={agent.iconKey} />
               </div>
               <div className="min-w-0">
-                <p className="truncate text-[13px] font-medium text-[#F5F5F5]">
+                <p className="truncate text-[13px] font-medium text-[var(--text-primary)]">
                   {agent.name}
                 </p>
-                <p className="truncate text-[11px] text-[#858D96]">
+                <p className="truncate text-[11px] text-[var(--text-muted)]">
                   {agent.description}
                 </p>
               </div>

@@ -45,23 +45,23 @@ export function Dropdown({
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className={`flex w-full items-center justify-between gap-2.5 rounded-[10px] border border-[#252A30] bg-[#101316] text-[#F5F5F5] transition-colors hover:border-[#363D45] hover:bg-[#15191D] cursor-pointer ${
+        className={`flex w-full items-center justify-between gap-2.5 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-card)] text-[var(--text-primary)] transition-colors hover:border-[var(--border-hover)] hover:bg-[var(--bg-surface)] cursor-pointer ${
           size === "sm" ? "h-8 px-3 text-xs" : "h-10 px-3.5 text-[13px]"
         }`}
       >
         <span className="truncate">
-          {prefixLabel ? <span className="text-[#858D96]">{prefixLabel} </span> : null}
+          {prefixLabel ? <span className="text-[var(--text-muted)]">{prefixLabel} </span> : null}
           <span>{selected?.label}</span>
         </span>
         <ChevronDown
-          className={`h-3.5 w-3.5 shrink-0 text-[#858D96] transition-transform ${
+          className={`h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] transition-transform ${
             open ? "rotate-180" : ""
           }`}
         />
       </button>
 
       {open && (
-        <div className="absolute right-0 z-40 mt-1.5 min-w-[170px] w-full rounded-[10px] border border-[#252A30] bg-[#101316] p-1 shadow-2xl">
+        <div className="absolute right-0 z-40 mt-1.5 min-w-[170px] w-full rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-card)] p-1 shadow-2xl">
           {options.map((opt) => {
             const active = opt.value === value;
             return (
@@ -74,12 +74,12 @@ export function Dropdown({
                 }}
                 className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors cursor-pointer ${
                   active
-                    ? "bg-[#15191D] text-[#FFFFFF] font-medium"
-                    : "text-[#B7BDC4] hover:bg-[#15191D] hover:text-[#F5F5F5]"
+                    ? "bg-[var(--bg-surface)] text-[var(--text-strong)] font-medium"
+                    : "text-[var(--text-body)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 <span className="truncate">{opt.label}</span>
-                {active && <Check className="h-3.5 w-3.5 text-[#FFFFFF]" />}
+                {active && <Check className="h-3.5 w-3.5 text-[var(--text-strong)]" />}
               </button>
             );
           })}

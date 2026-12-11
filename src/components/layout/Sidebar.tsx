@@ -28,7 +28,9 @@ import { capitalizeRole, getInitials } from "@/utils/format";
 
 function NavIcon({ icon, active }: { icon: NavItem["icon"]; active: boolean }) {
   const cls = `h-[18px] w-[18px] shrink-0 transition-colors ${
-    active ? "text-[#080A0C]" : "text-[#B7BDC4] group-hover:text-[#F5F5F5]"
+    active
+      ? "text-[var(--nav-active-text)]"
+      : "text-[var(--text-body)] group-hover:text-[var(--text-primary)]"
   }`;
 
   switch (icon) {
@@ -91,7 +93,7 @@ export function Sidebar() {
   }
 
   const sidebarContent = (
-    <aside className="flex h-full w-[268px] shrink-0 flex-col border-r border-[#1D2227] bg-[#050607] select-none">
+    <aside className="flex h-full w-[268px] shrink-0 flex-col border-r border-[var(--border-divider)] bg-[var(--bg-sidebar)] select-none">
       {/* Brand Header */}
       <div className="flex items-start justify-between px-5 pt-6 pb-5">
         <Link
@@ -100,7 +102,7 @@ export function Sidebar() {
           className="group block focus:outline-none"
         >
           <RaihaWordmark size="sm" />
-          <p className="mt-1.5 text-[11.5px] font-normal tracking-[0.01em] text-[#B7BDC4]">
+          <p className="mt-1.5 text-[11.5px] font-normal tracking-[0.01em] text-[var(--text-body)]">
             The Arcane Intelligence Core
           </p>
         </Link>
@@ -109,7 +111,7 @@ export function Sidebar() {
           type="button"
           onClick={() => setIsMobileSidebarOpen(false)}
           aria-label="Close navigation menu"
-          className="rounded-lg p-1 text-[#858D96] hover:bg-[#101316] hover:text-[#F5F5F5] lg:hidden cursor-pointer"
+          className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)] lg:hidden cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
@@ -133,8 +135,8 @@ export function Sidebar() {
               onClick={() => setIsMobileSidebarOpen(false)}
               className={`group flex items-center gap-3.5 rounded-[10px] px-3.5 py-2.5 text-[13.5px] transition-all duration-150 ${
                 isActive
-                  ? "bg-[#FFFFFF] text-[#080A0C] font-semibold shadow-sm"
-                  : "text-[#B7BDC4] font-medium hover:bg-[#101316] hover:text-[#F5F5F5]"
+                  ? "bg-[var(--nav-active-bg)] text-[var(--nav-active-text)] font-semibold shadow-sm"
+                  : "text-[var(--text-body)] font-medium hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
               }`}
             >
               <NavIcon icon={item.icon} active={isActive} />
@@ -147,7 +149,7 @@ export function Sidebar() {
       {/* Bottom User Profile Card */}
       <div ref={menuRef} className="relative p-3.5 pt-2">
         {profileMenuOpen && (
-          <div className="absolute bottom-[74px] left-3.5 right-3.5 z-40 rounded-xl border border-[#252A30] bg-[#101316] p-1.5 shadow-2xl">
+          <div className="absolute bottom-[74px] left-3.5 right-3.5 z-40 rounded-xl border border-[var(--border-default)] bg-[var(--bg-card)] p-1.5 shadow-2xl">
             <button
               type="button"
               onClick={() => {
@@ -155,9 +157,9 @@ export function Sidebar() {
                 router.push("/settings");
                 setIsMobileSidebarOpen(false);
               }}
-              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-[#D8DDE2] hover:bg-[#15191D] cursor-pointer"
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] cursor-pointer"
             >
-              <User className="h-3.5 w-3.5 text-[#858D96]" />
+              <User className="h-3.5 w-3.5 text-[var(--text-muted)]" />
               <span>Profile & Settings</span>
             </button>
             <button
@@ -166,12 +168,12 @@ export function Sidebar() {
                 setProfileMenuOpen(false);
                 setGlobalSearchOpen(true);
               }}
-              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-[#D8DDE2] hover:bg-[#15191D] cursor-pointer"
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] cursor-pointer"
             >
-              <Keyboard className="h-3.5 w-3.5 text-[#858D96]" />
+              <Keyboard className="h-3.5 w-3.5 text-[var(--text-muted)]" />
               <span>Command Search (Ctrl+K)</span>
             </button>
-            <div className="my-1 border-t border-[#1D2227]" />
+            <div className="my-1 border-t border-[var(--border-divider)]" />
             <button
               type="button"
               onClick={() => void handleSignOut()}
@@ -183,16 +185,16 @@ export function Sidebar() {
           </div>
         )}
 
-        <div className="flex items-center justify-between rounded-xl border border-[#1D2227] bg-[#0A0C0E] px-3 py-2.5">
+        <div className="flex items-center justify-between rounded-xl border border-[var(--border-divider)] bg-[var(--bg-sidebar-card)] px-3 py-2.5">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F5F5F5] text-xs font-bold text-[#080A0C]">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--text-primary)] text-xs font-bold text-[var(--bg-main)]">
               {initials}
             </div>
             <div className="min-w-0">
-              <p className="truncate text-[13px] font-medium text-[#F5F5F5]">
+              <p className="truncate text-[13px] font-medium text-[var(--text-primary)]">
                 {displayName}
               </p>
-              <p className="truncate text-[11px] text-[#858D96]">
+              <p className="truncate text-[11px] text-[var(--text-muted)]">
                 {displayRole}
               </p>
             </div>
@@ -201,7 +203,7 @@ export function Sidebar() {
             type="button"
             onClick={() => setProfileMenuOpen((prev) => !prev)}
             aria-label="User profile options"
-            className="rounded-lg p-1.5 text-[#858D96] transition-colors hover:bg-[#15191D] hover:text-[#F5F5F5] cursor-pointer"
+            className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <MoreHorizontal className="h-4 w-4" />
           </button>

@@ -28,7 +28,7 @@ function Sparkline({ points }: { points: number[] }) {
     >
       <polyline
         points={coords.join(" ")}
-        stroke="#F5F5F5"
+        stroke="var(--text-primary)"
         strokeWidth="1.75"
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -76,7 +76,7 @@ export function StatCards() {
       label: "Documents",
       subHighlight: docsThisWeek > 0 ? `+${docsThisWeek}` : undefined,
       subText: docsThisWeek > 0 ? "this week" : "Stored in PostgreSQL",
-      icon: <FileText className="h-5 w-5 text-[#F5F5F5]" strokeWidth={1.8} />,
+      icon: <FileText className="h-5 w-5 text-[var(--text-primary)]" strokeWidth={1.8} />,
       sparkline:
         documentsTotal > 0
           ? [0, 0, 0, Math.max(0, documentsTotal - docsThisWeek), documentsTotal]
@@ -88,7 +88,7 @@ export function StatCards() {
       label: "Knowledge Chunks",
       subHighlight: undefined,
       subText: "Vector indexing pending (Phase 3)",
-      icon: <Database className="h-5 w-5 text-[#F5F5F5]" strokeWidth={1.8} />,
+      icon: <Database className="h-5 w-5 text-[var(--text-primary)]" strokeWidth={1.8} />,
       sparkline: [10, 10, 10, 10, 10],
     },
     {
@@ -97,7 +97,7 @@ export function StatCards() {
       label: "Active Agents",
       subHighlight: undefined,
       subText: "Orchestration pending (Phase 3)",
-      icon: <Users className="h-5 w-5 text-[#F5F5F5]" strokeWidth={1.8} />,
+      icon: <Users className="h-5 w-5 text-[var(--text-primary)]" strokeWidth={1.8} />,
       sparkline: [10, 10, 10, 10, 10],
     },
     {
@@ -106,7 +106,7 @@ export function StatCards() {
       label: "Projects",
       subHighlight: undefined,
       subText: projectSummary,
-      icon: <Code2 className="h-5 w-5 text-[#F5F5F5]" strokeWidth={1.8} />,
+      icon: <Code2 className="h-5 w-5 text-[var(--text-primary)]" strokeWidth={1.8} />,
       sparkline:
         projectsTotal > 0
           ? [0, 0, Math.max(1, Math.floor(projectsTotal / 2)), projectsTotal, projectsTotal]
@@ -122,21 +122,21 @@ export function StatCards() {
       {cards.map((stat) => (
         <Card
           key={stat.id}
-          className="flex items-center justify-between gap-3 px-4 py-4 transition-colors hover:border-[#2B3139]"
+          className="flex items-center justify-between gap-3 px-4 py-4 transition-colors hover:border-[var(--border-hover)]"
         >
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#252A30] bg-[#15191D]">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)]">
               {stat.icon}
             </div>
 
             <div className="min-w-0">
-              <p className="text-[22px] font-semibold leading-tight tracking-tight text-[#F5F5F5]">
+              <p className="text-[22px] font-semibold leading-tight tracking-tight text-[var(--text-primary)]">
                 {stat.value}
               </p>
-              <p className="text-[12.5px] font-medium text-[#D8DDE2] truncate">
+              <p className="text-[12.5px] font-medium text-[var(--text-secondary)] truncate">
                 {stat.label}
               </p>
-              <p className="mt-0.5 truncate text-[11px] text-[#858D96]">
+              <p className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
                 {stat.subHighlight ? (
                   <>
                     <span className="font-medium text-[#10B981]">

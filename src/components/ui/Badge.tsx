@@ -23,7 +23,7 @@ export function AgentStatusBadge({ status }: { status: AgentStatus }) {
 
 export function TypeBadge({ label }: { label: string }) {
   return (
-    <span className="inline-flex items-center rounded-md border border-[#252A30] bg-[#15191D] px-2.5 py-0.5 text-[11px] font-medium tracking-wide text-[#D8DDE2]">
+    <span className="inline-flex items-center rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px] font-medium tracking-wide text-[var(--text-secondary)]">
       {label}
     </span>
   );

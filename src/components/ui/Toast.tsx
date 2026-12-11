@@ -23,26 +23,28 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
           ) : toast.variant === "warning" ? (
             <AlertCircle className="h-4 w-4 shrink-0 text-[#F59E0B]" />
           ) : (
-            <Info className="h-4 w-4 shrink-0 text-[#D8DDE2]" />
+            <Info className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
           );
 
         return (
           <div
             key={toast.id}
-            className="flex items-start gap-3 rounded-xl border border-[#252A30] bg-[#101316] p-3.5 shadow-2xl"
+            role="status"
+            data-toast-item
+            className="flex items-start gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-card)] p-3.5 shadow-2xl"
           >
             <div className="mt-0.5">{icon}</div>
             <div className="flex-1 min-w-0">
-              <p className="text-[13px] font-medium text-[#F5F5F5]">{toast.title}</p>
+              <p className="text-[13px] font-medium text-[var(--text-primary)]">{toast.title}</p>
               {toast.description && (
-                <p className="mt-0.5 text-xs text-[#858D96]">{toast.description}</p>
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">{toast.description}</p>
               )}
             </div>
             <button
               type="button"
               onClick={() => onDismiss(toast.id)}
               aria-label="Dismiss notification"
-              className="rounded p-1 text-[#858D96] transition-colors hover:bg-[#15191D] hover:text-[#F5F5F5] cursor-pointer"
+              className="rounded p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>

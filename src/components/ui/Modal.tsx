@@ -40,21 +40,21 @@ export function Modal({
       aria-label={title}
     >
       <div
-        className={`w-full ${maxWidthClass} rounded-xl border border-[#252A30] bg-[#101316] shadow-2xl`}
+        className={`w-full ${maxWidthClass} rounded-xl border border-[var(--border-default)] bg-[var(--bg-card)] shadow-2xl`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between border-b border-[#1D2227] px-5 py-4">
+        <div className="flex items-start justify-between border-b border-[var(--border-divider)] px-5 py-4">
           <div>
-            <h2 className="text-base font-semibold text-[#F5F5F5]">{title}</h2>
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">{title}</h2>
             {subtitle && (
-              <p className="mt-0.5 text-xs text-[#858D96]">{subtitle}</p>
+              <p className="mt-0.5 text-xs text-[var(--text-muted)]">{subtitle}</p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="rounded-lg p-1.5 text-[#858D96] transition-colors hover:bg-[#15191D] hover:text-[#F5F5F5] cursor-pointer"
+            className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
