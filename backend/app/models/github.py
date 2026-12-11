@@ -12,10 +12,12 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -154,6 +156,37 @@ class GitHubRepository(Base):
     is_accessible: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
+    sync_status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="not_synced",
+        server_default="not_synced",
+        index=True,
+    )
+    intelligence_level: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="none",
+        server_default="none",
+    )
+    last_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_synced_commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_synced_tree_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_sync_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sync_summary: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    sync_rules: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -166,3 +199,203 @@ class GitHubRepository(Base):
 
     owner = relationship("User", back_populates="github_repositories")
     connection = relationship("GitHubConnection", back_populates="repositories")
+    sync_jobs = relationship(
+        "GitHubSyncJob",
+        back_populates="repository",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="GitHubSyncJob.created_at.desc()",
+    )
+    sync_history = relationship(
+        "GitHubRepositorySync",
+        back_populates="repository",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="GitHubRepositorySync.created_at.desc()",
+    )
+
+
+class GitHubSyncJob(Base):
+    """Durable PostgreSQL-backed synchronization job for GitHub repositories."""
+
+    __tablename__ = "github_sync_jobs"
+    __table_args__ = (
+        Index(
+            "uq_github_active_sync_job",
+            "repository_id",
+            unique=True,
+            postgresql_where=text("status IN ('queued', 'processing')"),
+        ),
+        Index(
+            "ix_github_sync_jobs_claimable",
+            "status",
+            "next_retry_at",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    repository_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("github_repositories.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    job_scope: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="tree_discovery",
+        server_default="tree_discovery",
+    )
+    sync_mode: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="auto", server_default="auto"
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="queued", server_default="queued", index=True
+    )
+    cancel_requested: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    attempt_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    max_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=3, server_default="3"
+    )
+    worker_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    locked_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    heartbeat_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    next_retry_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    progress_phase: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    progress_total: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    progress_completed: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    repository = relationship("GitHubRepository", back_populates="sync_jobs")
+
+
+class GitHubRepositorySync(Base):
+    """Immutable synchronization checkpoint & tree-discovery audit record."""
+
+    __tablename__ = "github_repository_syncs"
+    __table_args__ = (
+        Index("ix_github_repo_syncs_repo_created", "repository_id", "created_at"),
+        Index("ix_github_repo_syncs_owner_created", "owner_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    repository_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("github_repositories.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    job_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("github_sync_jobs.id", ondelete="SET NULL"),
+        unique=True,
+        nullable=True,
+    )
+    branch: Mapped[str] = mapped_column(String(150), nullable=False)
+    commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    previous_commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    tree_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sync_mode: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="auto", server_default="auto"
+    )
+    sync_scope: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="tree_discovery",
+        server_default="tree_discovery",
+    )
+    files_indexed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    tree_truncated: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    truncation_strategy: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    files_discovered: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    directories_discovered: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    symlinks_detected: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    submodules_detected: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    excluded_entries_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    partial_reasons: Mapped[list[str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    sync_summary: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    repository = relationship("GitHubRepository", back_populates="sync_history")

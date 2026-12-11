@@ -3,6 +3,8 @@
 from app.github.client import AsyncGitHubClient, redact_github_secrets
 from app.github.exceptions import (
     GitHubDuplicateRepositoryError,
+    GitHubDuplicateSyncJobError,
+    GitHubEmptyRepositoryError,
     GitHubError,
     GitHubIntegrationNotConfiguredError,
     GitHubNotConnectedError,
@@ -10,15 +12,23 @@ from app.github.exceptions import (
     GitHubPermissionError,
     GitHubRateLimitError,
     GitHubReconnectRequiredError,
+    GitHubRepositoryNotAccessibleError,
     GitHubResourceNotFoundError,
+    GitHubSyncJobNotFoundError,
+    GitHubSyncNotCancellableError,
     GitHubUpstreamError,
     GitHubVaultError,
 )
+from app.github.job_manager import GitHubSyncJobManager
+from app.github.sync_service import GitHubRepositorySyncService
 from app.github.vault import GitHubTokenVault, parse_encryption_keyring
+from app.github.worker import GitHubSyncWorker
 
 __all__ = [
     "AsyncGitHubClient",
     "GitHubDuplicateRepositoryError",
+    "GitHubDuplicateSyncJobError",
+    "GitHubEmptyRepositoryError",
     "GitHubError",
     "GitHubIntegrationNotConfiguredError",
     "GitHubNotConnectedError",
@@ -26,7 +36,13 @@ __all__ = [
     "GitHubPermissionError",
     "GitHubRateLimitError",
     "GitHubReconnectRequiredError",
+    "GitHubRepositoryNotAccessibleError",
+    "GitHubRepositorySyncService",
     "GitHubResourceNotFoundError",
+    "GitHubSyncJobManager",
+    "GitHubSyncJobNotFoundError",
+    "GitHubSyncNotCancellableError",
+    "GitHubSyncWorker",
     "GitHubTokenVault",
     "GitHubUpstreamError",
     "GitHubVaultError",

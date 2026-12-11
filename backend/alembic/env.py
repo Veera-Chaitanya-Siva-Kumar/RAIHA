@@ -14,6 +14,8 @@ from app.models import (  # noqa: F401
     GitHubConnection,
     GitHubOAuthState,
     GitHubRepository,
+    GitHubRepositorySync,
+    GitHubSyncJob,
     Project,
     RefreshToken,
     User,

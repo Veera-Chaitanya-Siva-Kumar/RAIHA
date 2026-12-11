@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -87,10 +87,94 @@ class GitHubRepositoryResponse(BaseModel):
     primary_language: str | None = None
     visibility: str
     is_accessible: bool
+    sync_status: str = "not_synced"
+    intelligence_level: str = "none"
+    last_synced_at: datetime | None = None
+    last_synced_commit_sha: str | None = None
+    last_sync_error_code: str | None = None
     created_at: datetime
     updated_at: datetime
 
 
+class GitHubRepositoryDetailResponse(GitHubRepositoryResponse):
+    last_synced_tree_sha: str | None = None
+    sync_summary: dict[str, Any] = Field(default_factory=dict)
+
+
 class GitHubRepositoryListResponse(BaseModel):
     items: list[GitHubRepositoryResponse]
+    total: int
+
+
+class GitHubSyncTriggerRequest(BaseModel):
+    mode: Literal["auto", "incremental", "force_full"] = "auto"
+
+
+class GitHubSyncJobResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    repository_id: uuid.UUID
+    job_scope: str
+    sync_mode: str
+    status: str
+    cancel_requested: bool
+    attempt_count: int
+    max_attempts: int
+    progress_phase: str | None = None
+    progress_total: int = 0
+    progress_completed: int = 0
+    error_code: str | None = None
+    error_message: str | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+
+
+class GitHubRepositorySyncStatusResponse(BaseModel):
+    repository_id: uuid.UUID
+    sync_status: str
+    intelligence_level: str
+    is_accessible: bool
+    last_synced_at: datetime | None = None
+    last_synced_commit_sha: str | None = None
+    last_synced_tree_sha: str | None = None
+    last_sync_error_code: str | None = None
+    sync_summary: dict[str, Any] = Field(default_factory=dict)
+    active_job: GitHubSyncJobResponse | None = None
+    latest_job: GitHubSyncJobResponse | None = None
+
+
+class GitHubRepositorySyncHistoryItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    repository_id: uuid.UUID
+    job_id: uuid.UUID | None = None
+    branch: str
+    commit_sha: str | None = None
+    previous_commit_sha: str | None = None
+    tree_sha: str | None = None
+    sync_mode: str
+    sync_scope: str
+    files_indexed: bool
+    status: str
+    tree_truncated: bool
+    truncation_strategy: str | None = None
+    files_discovered: int
+    directories_discovered: int
+    symlinks_detected: int
+    submodules_detected: int
+    excluded_entries_count: int
+    partial_reasons: list[str] = Field(default_factory=list)
+    sync_summary: dict[str, Any] = Field(default_factory=dict)
+    error_code: str | None = None
+    error_message: str | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    created_at: datetime
+
+
+class GitHubSyncHistoryListResponse(BaseModel):
+    items: list[GitHubRepositorySyncHistoryItem]
     total: int

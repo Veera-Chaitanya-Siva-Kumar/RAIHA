@@ -19,7 +19,7 @@ from urllib.parse import urlencode, urlparse, urlunparse
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.github.client import (
@@ -587,6 +587,110 @@ class GitHubIntegrationService:
                 db, connection, vault, client_id, client_secret
             )
             return await operation(connection, fresh_token)
+
+    async def _refresh_token_serialized(
+        self,
+        session_factory: sessionmaker[Session],
+        user_id: uuid.UUID,
+        *,
+        stale_cipher: str | None = None,
+    ) -> str:
+        """Serialize single-use refresh-token rotation using row-level locking + double-check."""
+        client_id, client_secret, vault = self._require_oauth_configured()
+        with session_factory() as db:
+            connection = (
+                db.execute(
+                    select(GitHubConnection)
+                    .where(GitHubConnection.user_id == user_id)
+                    .with_for_update()
+                )
+                .scalar_one_or_none()
+            )
+            if connection is None:
+                raise GitHubNotConnectedError()
+            if connection.reconnect_required:
+                raise GitHubReconnectRequiredError()
+            if not connection.is_active or not connection.encrypted_access_token:
+                raise GitHubNotConnectedError()
+
+            now = _utcnow()
+            is_fresh = (
+                connection.token_expires_at is None
+                or connection.token_expires_at > now + _TOKEN_REFRESH_MARGIN
+            )
+            if stale_cipher is not None and connection.encrypted_access_token != stale_cipher and is_fresh:
+                try:
+                    return vault.decrypt(
+                        connection.encrypted_access_token,
+                        user_id=user_id,
+                        purpose="github_access_token",
+                    )
+                except GitHubVaultError:
+                    self._mark_reconnect_required(db, connection, code="vault_decrypt_failed")
+                    raise GitHubReconnectRequiredError(
+                        "Stored GitHub credentials could not be unlocked. Please reconnect GitHub."
+                    )
+
+            return await self._refresh_connection_tokens(
+                db, connection, vault, client_id, client_secret
+            )
+
+    async def run_with_token_session_factory(
+        self,
+        session_factory: sessionmaker[Session],
+        user_id: uuid.UUID,
+        operation: Callable[[str], Awaitable[_T]],
+    ) -> _T:
+        """Execute a GitHub API operation without holding a DB session open across I/O."""
+        _, _, vault = self._require_oauth_configured()
+        stale_cipher: str | None = None
+        needs_proactive_refresh = False
+        access_token: str | None = None
+
+        with session_factory() as db:
+            connection = self._require_connection(db, user_id)
+            now = _utcnow()
+            stale_cipher = connection.encrypted_access_token
+            needs_proactive_refresh = (
+                connection.token_expires_at is not None
+                and connection.token_expires_at <= now + _TOKEN_REFRESH_MARGIN
+            )
+            if not needs_proactive_refresh:
+                try:
+                    access_token = vault.decrypt(
+                        stale_cipher,
+                        user_id=user_id,
+                        purpose="github_access_token",
+                    )
+                except GitHubVaultError:
+                    self._mark_reconnect_required(db, connection, code="vault_decrypt_failed")
+                    raise GitHubReconnectRequiredError(
+                        "Stored GitHub credentials could not be unlocked. Please reconnect GitHub."
+                    )
+
+        if needs_proactive_refresh or access_token is None:
+            access_token = await self._refresh_token_serialized(
+                session_factory, user_id, stale_cipher=stale_cipher
+            )
+            refreshed_already = True
+        else:
+            refreshed_already = False
+
+        try:
+            return await operation(access_token)
+        except GitHubReconnectRequiredError:
+            if refreshed_already:
+                with session_factory() as db:
+                    conn = db.execute(
+                        select(GitHubConnection).where(GitHubConnection.user_id == user_id)
+                    ).scalar_one_or_none()
+                    if conn is not None:
+                        self._mark_reconnect_required(db, conn, code="unauthorized")
+                raise
+            fresh_token = await self._refresh_token_serialized(
+                session_factory, user_id, stale_cipher=stale_cipher
+            )
+            return await operation(fresh_token)
 
     async def disconnect(self, db: Session, current_user: User) -> None:
         """Best-effort remote token revocation followed by complete local credential purge."""

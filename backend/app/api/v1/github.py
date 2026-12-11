@@ -6,23 +6,38 @@ import logging
 import uuid
 from typing import NoReturn
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_active_user
 from app.core.database import get_db
 from app.github.client import redact_github_secrets
-from app.github.exceptions import GitHubError, GitHubOAuthStateError, GitHubRateLimitError
+from app.github.exceptions import (
+    GitHubError,
+    GitHubOAuthStateError,
+    GitHubPermissionError,
+    GitHubRateLimitError,
+    GitHubResourceNotFoundError,
+)
+from app.github.job_manager import GitHubSyncJobManager
 from app.github.schemas import (
     GitHubConnectionResponse,
     GitHubOAuthStartResponse,
     GitHubRemoteRepositoryListResponse,
+    GitHubRepositoryDetailResponse,
     GitHubRepositoryListResponse,
     GitHubRepositoryResponse,
     GitHubRepositorySelectRequest,
+    GitHubRepositorySyncHistoryItem,
+    GitHubRepositorySyncStatusResponse,
+    GitHubSyncHistoryListResponse,
+    GitHubSyncJobResponse,
+    GitHubSyncTriggerRequest,
 )
 from app.github.service import GitHubIntegrationService
+from app.models.github import GitHubRepository, GitHubRepositorySync
 from app.models.user import User
 
 logger = logging.getLogger("raiha.api.github")
@@ -33,6 +48,24 @@ router = APIRouter(prefix="/github", tags=["github"])
 def get_github_service() -> GitHubIntegrationService:
     """Dependency provider for GitHubIntegrationService (overrideable in tests)."""
     return GitHubIntegrationService()
+
+
+def get_github_sync_job_manager() -> GitHubSyncJobManager:
+    """Dependency provider for GitHubSyncJobManager."""
+    return GitHubSyncJobManager()
+
+
+def _get_owned_repository(
+    db: Session, current_user: User, repo_id: uuid.UUID
+) -> GitHubRepository:
+    entity = db.get(GitHubRepository, repo_id)
+    if entity is None:
+        raise GitHubResourceNotFoundError("Registered repository was not found.")
+    if entity.owner_id != current_user.id:
+        raise GitHubPermissionError(
+            "You do not have permission to access this repository."
+        )
+    return entity
 
 
 def _raise_http_for_github_error(exc: GitHubError) -> NoReturn:
@@ -225,5 +258,153 @@ def remove_registered_github_repository(
 ) -> None:
     try:
         service.delete_repository(db, current_user, repo_id=repo_id)
+    except GitHubError as exc:
+        _raise_http_for_github_error(exc)
+
+
+@router.get(
+    "/repositories/{repo_id}",
+    response_model=GitHubRepositoryDetailResponse,
+    summary="Get registered GitHub repository details and sync summary",
+)
+def get_registered_github_repository(
+    repo_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+) -> GitHubRepositoryDetailResponse:
+    try:
+        entity = _get_owned_repository(db, current_user, repo_id)
+        return GitHubRepositoryDetailResponse.model_validate(entity)
+    except GitHubError as exc:
+        _raise_http_for_github_error(exc)
+
+
+@router.post(
+    "/repositories/{repo_id}/sync",
+    response_model=GitHubSyncJobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Enqueue a Stage 2A repository tree synchronization job",
+)
+def trigger_repository_sync(
+    repo_id: uuid.UUID,
+    payload: GitHubSyncTriggerRequest = Body(default_factory=GitHubSyncTriggerRequest),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    manager: GitHubSyncJobManager = Depends(get_github_sync_job_manager),
+) -> GitHubSyncJobResponse:
+    try:
+        repo = _get_owned_repository(db, current_user, repo_id)
+        job = manager.enqueue_sync_job(
+            db,
+            repository=repo,
+            owner_id=current_user.id,
+            sync_mode=payload.mode,
+        )
+        return GitHubSyncJobResponse.model_validate(job)
+    except GitHubError as exc:
+        _raise_http_for_github_error(exc)
+
+
+@router.post(
+    "/repositories/{repo_id}/sync/cancel",
+    response_model=GitHubSyncJobResponse,
+    summary="Cancel a queued or running repository synchronization job",
+)
+def cancel_repository_sync(
+    repo_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    manager: GitHubSyncJobManager = Depends(get_github_sync_job_manager),
+) -> GitHubSyncJobResponse:
+    try:
+        repo = _get_owned_repository(db, current_user, repo_id)
+        job = manager.request_cancel_job(
+            db,
+            repository=repo,
+            owner_id=current_user.id,
+        )
+        return GitHubSyncJobResponse.model_validate(job)
+    except GitHubError as exc:
+        _raise_http_for_github_error(exc)
+
+
+@router.get(
+    "/repositories/{repo_id}/sync-status",
+    response_model=GitHubRepositorySyncStatusResponse,
+    summary="Get repository synchronization status and active/latest job progress",
+)
+def get_repository_sync_status(
+    repo_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    manager: GitHubSyncJobManager = Depends(get_github_sync_job_manager),
+) -> GitHubRepositorySyncStatusResponse:
+    try:
+        repo = _get_owned_repository(db, current_user, repo_id)
+        active = manager.get_active_job_for_repository(db, repo.id)
+        latest = manager.get_latest_job_for_repository(db, repo.id)
+        return GitHubRepositorySyncStatusResponse(
+            repository_id=repo.id,
+            sync_status=repo.sync_status,
+            intelligence_level=repo.intelligence_level,
+            is_accessible=repo.is_accessible,
+            last_synced_at=repo.last_synced_at,
+            last_synced_commit_sha=repo.last_synced_commit_sha,
+            last_synced_tree_sha=repo.last_synced_tree_sha,
+            last_sync_error_code=repo.last_sync_error_code,
+            sync_summary=dict(repo.sync_summary or {}),
+            active_job=(
+                GitHubSyncJobResponse.model_validate(active)
+                if active is not None
+                else None
+            ),
+            latest_job=(
+                GitHubSyncJobResponse.model_validate(latest)
+                if latest is not None
+                else None
+            ),
+        )
+    except GitHubError as exc:
+        _raise_http_for_github_error(exc)
+
+
+@router.get(
+    "/repositories/{repo_id}/sync-history",
+    response_model=GitHubSyncHistoryListResponse,
+    summary="Get repository synchronization checkpoint history",
+)
+def get_repository_sync_history(
+    repo_id: uuid.UUID,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+) -> GitHubSyncHistoryListResponse:
+    try:
+        repo = _get_owned_repository(db, current_user, repo_id)
+        total = db.scalar(
+            select(func.count(GitHubRepositorySync.id)).where(
+                GitHubRepositorySync.repository_id == repo.id,
+                GitHubRepositorySync.owner_id == current_user.id,
+            )
+        ) or 0
+        rows = (
+            db.execute(
+                select(GitHubRepositorySync)
+                .where(
+                    GitHubRepositorySync.repository_id == repo.id,
+                    GitHubRepositorySync.owner_id == current_user.id,
+                )
+                .order_by(GitHubRepositorySync.created_at.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+            .scalars()
+            .all()
+        )
+        return GitHubSyncHistoryListResponse(
+            items=[GitHubRepositorySyncHistoryItem.model_validate(r) for r in rows],
+            total=int(total),
+        )
     except GitHubError as exc:
         _raise_http_for_github_error(exc)

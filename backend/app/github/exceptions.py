@@ -96,3 +96,35 @@ class GitHubResourceNotFoundError(GitHubError):
 class GitHubDuplicateRepositoryError(GitHubError):
     def __init__(self, message: str = "This GitHub repository is already registered.") -> None:
         super().__init__(message, status_code=409, code="GITHUB_DUPLICATE_REPOSITORY")
+
+
+class GitHubEmptyRepositoryError(GitHubError):
+    def __init__(self, message: str = "GitHub repository is empty.") -> None:
+        super().__init__(message, status_code=409, code="GITHUB_EMPTY_REPOSITORY")
+
+
+class GitHubDuplicateSyncJobError(GitHubError):
+    def __init__(
+        self, message: str = "A synchronization job is already queued or running for this repository."
+    ) -> None:
+        super().__init__(message, status_code=409, code="GITHUB_SYNC_ALREADY_ACTIVE")
+
+
+class GitHubRepositoryNotAccessibleError(GitHubError):
+    def __init__(
+        self,
+        message: str = "Repository is not currently accessible. Please reconnect GitHub and verify App installation.",
+    ) -> None:
+        super().__init__(message, status_code=409, code="GITHUB_REPOSITORY_NOT_ACCESSIBLE")
+
+
+class GitHubSyncNotCancellableError(GitHubError):
+    def __init__(
+        self, message: str = "No queued or active synchronization job exists to cancel."
+    ) -> None:
+        super().__init__(message, status_code=409, code="GITHUB_SYNC_NOT_CANCELLABLE")
+
+
+class GitHubSyncJobNotFoundError(GitHubError):
+    def __init__(self, message: str = "GitHub synchronization job was not found.") -> None:
+        super().__init__(message, status_code=404, code="GITHUB_SYNC_JOB_NOT_FOUND")

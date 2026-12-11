@@ -9,10 +9,12 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
 from app.github.exceptions import (
+    GitHubEmptyRepositoryError,
     GitHubPermissionError,
     GitHubRateLimitError,
     GitHubReconnectRequiredError,
@@ -74,6 +76,29 @@ class GitHubRemoteRepoRecord:
     is_private: bool
     primary_language: str | None
     visibility: str
+
+
+@dataclass(frozen=True)
+class GitHubBranchHead:
+    branch: str
+    commit_sha: str
+    tree_sha: str
+
+
+@dataclass(frozen=True)
+class GitHubTreeEntry:
+    path: str
+    mode: str
+    entry_type: str
+    sha: str
+    size: int | None
+
+
+@dataclass(frozen=True)
+class GitHubTreeResult:
+    sha: str
+    truncated: bool
+    entries: list[GitHubTreeEntry]
 
 
 class _BoundedETagCache:
@@ -189,6 +214,15 @@ class AsyncGitHubClient:
 
         if status_code == 404:
             raise GitHubResourceNotFoundError()
+
+        if status_code == 409:
+            if "empty" in lower_msg:
+                raise GitHubEmptyRepositoryError()
+            raise GitHubUpstreamError(
+                "GitHub reported a repository state conflict (409 Conflict).",
+                status_code=409,
+                code="GITHUB_CONFLICT",
+            )
 
         if status_code == 422:
             raise GitHubUpstreamError(
@@ -463,8 +497,79 @@ class AsyncGitHubClient:
     ) -> GitHubRemoteRepoRecord:
         owner, repo = full_name.split("/", 1)
         data, _ = await self._get_json(
-            f"/repos/{owner}/{repo}", access_token=access_token, use_etag=False
+            f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}",
+            access_token=access_token,
+            use_etag=False,
         )
         if not isinstance(data, dict) or "id" not in data:
             raise GitHubUpstreamError("Invalid repository payload returned by GitHub API.")
         return self._parse_repo_item(data)
+
+    async def get_branch_head(
+        self, *, access_token: str, full_name: str, branch: str
+    ) -> GitHubBranchHead:
+        owner, repo = full_name.split("/", 1)
+        encoded_branch = quote(branch, safe="")
+        data, _ = await self._get_json(
+            f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/branches/{encoded_branch}",
+            access_token=access_token,
+            use_etag=True,
+        )
+        commit_obj = data.get("commit") if isinstance(data, dict) else None
+        commit_inner = commit_obj.get("commit") if isinstance(commit_obj, dict) else None
+        tree_obj = commit_inner.get("tree") if isinstance(commit_inner, dict) else None
+        commit_sha = commit_obj.get("sha") if isinstance(commit_obj, dict) else None
+        tree_sha = tree_obj.get("sha") if isinstance(tree_obj, dict) else None
+        if not commit_sha or not tree_sha:
+            raise GitHubUpstreamError("Invalid branch metadata returned by GitHub API.")
+        return GitHubBranchHead(
+            branch=str(data.get("name") or branch),
+            commit_sha=str(commit_sha),
+            tree_sha=str(tree_sha),
+        )
+
+    async def get_git_tree(
+        self,
+        *,
+        access_token: str,
+        full_name: str,
+        tree_sha: str,
+        recursive: bool = True,
+    ) -> GitHubTreeResult:
+        owner, repo = full_name.split("/", 1)
+        params = {"recursive": "1"} if recursive else None
+        data, _ = await self._get_json(
+            f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/git/trees/{quote(tree_sha, safe='')}",
+            access_token=access_token,
+            params=params,
+            use_etag=True,
+        )
+        if not isinstance(data, dict) or "tree" not in data:
+            raise GitHubUpstreamError("Invalid Git tree payload returned by GitHub API.")
+
+        raw_entries = data.get("tree") or []
+        entries: list[GitHubTreeEntry] = []
+        for item in raw_entries:
+            if not isinstance(item, dict):
+                continue
+            path = item.get("path")
+            mode = item.get("mode")
+            entry_type = item.get("type")
+            sha = item.get("sha")
+            if not path or not mode or not entry_type or not sha:
+                continue
+            raw_size = item.get("size")
+            entries.append(
+                GitHubTreeEntry(
+                    path=str(path),
+                    mode=str(mode),
+                    entry_type=str(entry_type),
+                    sha=str(sha),
+                    size=int(raw_size) if raw_size is not None else None,
+                )
+            )
+        return GitHubTreeResult(
+            sha=str(data.get("sha") or tree_sha),
+            truncated=bool(data.get("truncated", False)),
+            entries=entries,
+        )

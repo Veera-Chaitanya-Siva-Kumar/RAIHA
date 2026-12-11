@@ -115,6 +115,14 @@ class Settings(BaseSettings):
     github_request_timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
     github_oauth_state_ttl_seconds: int = Field(default=600, ge=60, le=3600)
 
+    # GitHub Intelligence Milestone 2 — Stage 2A Synchronization & Worker
+    github_sync_job_max_attempts: int = Field(default=3, ge=1, le=10)
+    github_sync_lease_seconds: int = Field(default=120, ge=10, le=3600)
+    github_sync_worker_poll_interval_seconds: float = Field(default=2.0, ge=0.1, le=60.0)
+    github_sync_embedded_worker_enabled: bool | None = None
+    github_sync_max_tree_entries: int = Field(default=10_000, ge=10, le=200_000)
+    github_sync_max_tree_requests: int = Field(default=50, ge=1, le=500)
+
     @field_validator("jwt_secret_key")
     @classmethod
     def reject_placeholder_secret(cls, value: str) -> str:
@@ -204,6 +212,17 @@ class Settings(BaseSettings):
         """Auto-run an embedded background worker only in non-pytest development."""
         if self.ingestion_embedded_worker_enabled is not None:
             return bool(self.ingestion_embedded_worker_enabled)
+        if self.environment != "development":
+            return False
+        if os.environ.get("PYTEST_CURRENT_TEST") or "pytest" in sys.modules:
+            return False
+        return True
+
+    @property
+    def should_run_embedded_github_worker(self) -> bool:
+        """Auto-run an embedded GitHub sync worker only in non-pytest development."""
+        if self.github_sync_embedded_worker_enabled is not None:
+            return bool(self.github_sync_embedded_worker_enabled)
         if self.environment != "development":
             return False
         if os.environ.get("PYTEST_CURRENT_TEST") or "pytest" in sys.modules:
