@@ -11,7 +11,6 @@ import React, {
 } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { INITIAL_CONVERSATIONS } from "@/data/chat";
-import { INITIAL_AGENTS } from "@/data/dashboard";
 import { ApiError } from "@/lib/api/client";
 import {
   deleteDocumentApi,
@@ -27,13 +26,19 @@ import {
   fetchProjects,
   updateProjectApi,
 } from "@/lib/api/projects";
+import { fetchSettingsWorkspace } from "@/lib/api/settings";
 import type {
   ApiDocument,
   ApiProcessingJob,
   ApiProject,
+  ApiUserPreferences,
   ProjectCreatePayload,
   ProjectUpdatePayload,
 } from "@/lib/api/types";
+import {
+  shouldEmitNotification,
+  type NotificationCategory,
+} from "@/lib/notifications/notificationPreferences";
 import {
   getThemeServerSnapshot,
   readThemeFromStorage,
@@ -43,7 +48,6 @@ import {
 } from "@/lib/theme/themeUtils";
 import type {
   ActivityItem,
-  AgentItem,
   ChatConversation,
   ChatConversationScope,
   ChatMessage,
@@ -89,7 +93,6 @@ interface AppContextValue {
   deleteProject: (projectId: string) => Promise<void>;
 
   activities: ActivityItem[];
-  agents: AgentItem[];
 
   conversations: ChatConversation[];
   activeConversationId: string;
@@ -115,6 +118,15 @@ interface AppContextValue {
   notifications: NotificationItem[];
   unreadNotificationsCount: number;
   markAllNotificationsRead: () => void;
+  userPreferences: ApiUserPreferences | null;
+  refreshPreferences: () => Promise<void>;
+  notifyEvent: (event: {
+    title: string;
+    description?: string;
+    category?: NotificationCategory;
+    variant?: ToastMessage["variant"];
+    toast?: boolean;
+  }) => void;
 
   theme: ThemeMode;
   toggleTheme: () => void;
@@ -141,6 +153,8 @@ function mapApiProject(p: ApiProject): ProjectItem {
     name: p.name,
     description: p.description,
     ownerId: p.owner_id,
+    status: p.status ?? "active",
+    documentCount: p.document_count ?? 0,
     createdAt: p.created_at,
     updatedAt: p.updated_at,
   };
@@ -190,7 +204,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [isLoadingDocuments, setIsLoadingDocuments] = useState(false);
   const [documentsError, setDocumentsError] = useState<string | null>(null);
 
-  const [agents] = useState<AgentItem[]>(INITIAL_AGENTS);
   const [conversations, setConversations] =
     useState<ChatConversation[]>(INITIAL_CONVERSATIONS);
   const [activeConversationId, setActiveConversationId] = useState<string>(
@@ -198,6 +211,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
   const [pendingChatDispatch, setPendingChatDispatch] =
     useState<PendingChatDispatch | null>(null);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [userPreferences, setUserPreferences] =
+    useState<ApiUserPreferences | null>(null);
   const lastOwnerRef = React.useRef<string | null>(activeUserId);
   const lastDispatchRef = React.useRef<PendingChatDispatch | null>(null);
 
@@ -209,9 +225,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setPendingChatDispatch(null);
       setConversations(INITIAL_CONVERSATIONS);
       setActiveConversationId(INITIAL_CONVERSATIONS[0].id);
+      setUserPreferences(null);
+      setNotifications([]);
     }
   }, [activeUserId]);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const theme = useSyncExternalStore(
     subscribeTheme,
     readThemeFromStorage,
@@ -228,14 +245,65 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const addToast = useCallback(
     (toast: Omit<ToastMessage, "id">) => {
+      if (
+        toast.category &&
+        toast.variant !== "error" &&
+        !shouldEmitNotification(userPreferences, toast.category)
+      ) {
+        return;
+      }
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
       setTimeout(() => {
         dismissToast(id);
       }, 4200);
     },
-    [dismissToast]
+    [dismissToast, userPreferences]
   );
+
+  const notifyEvent = useCallback(
+    ({
+      title,
+      description,
+      category = "general",
+      variant = "default",
+      toast = true,
+    }: {
+      title: string;
+      description?: string;
+      category?: NotificationCategory;
+      variant?: ToastMessage["variant"];
+      toast?: boolean;
+    }) => {
+      if (!shouldEmitNotification(userPreferences, category)) {
+        return;
+      }
+      setNotifications((prev) => [
+        {
+          id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          title,
+          description: description ?? "",
+          time: "Just now",
+          read: false,
+        },
+        ...prev.slice(0, 9),
+      ]);
+      if (toast) {
+        addToast({ title, description, variant, category });
+      }
+    },
+    [addToast, userPreferences]
+  );
+
+  const refreshPreferences = useCallback(async () => {
+    if (!isAuthenticated) return;
+    try {
+      const ws = await fetchSettingsWorkspace();
+      setUserPreferences(ws.preferences);
+    } catch {
+      // Keep existing cached preferences cleanly
+    }
+  }, [isAuthenticated]);
 
   const refreshProjects = useCallback(async () => {
     if (!isAuthenticated) return;
@@ -282,11 +350,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
 
     async function syncWorkspace() {
-      const [projRes, docRes] = await Promise.allSettled([
+      const [projRes, docRes, settingsRes] = await Promise.allSettled([
         fetchProjects(200, 0),
         fetchDocuments({ limit: 200, offset: 0 }),
+        fetchSettingsWorkspace(),
       ]);
       if (cancelled) return;
+
+      if (settingsRes.status === "fulfilled") {
+        setUserPreferences(settingsRes.value.preferences);
+      }
 
       if (projRes.status === "fulfilled") {
         setRawProjects(projRes.value.items);
@@ -408,19 +481,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         onProgress,
       });
       await refreshDocuments();
-      setNotifications((prev) => [
-        {
-          id: `notif-${Date.now()}`,
-          title: `${created.original_filename} uploaded`,
-          description: `Stored securely (${formatFileSize(created.file_size)}).`,
-          time: "Just now",
-          read: false,
-        },
-        ...prev.slice(0, 9),
-      ]);
+      if (shouldEmitNotification(userPreferences, "document_status")) {
+        setNotifications((prev) => [
+          {
+            id: `notif-${Date.now()}`,
+            title: `${created.original_filename} uploaded`,
+            description: `Stored securely (${formatFileSize(created.file_size)}).`,
+            time: "Just now",
+            read: false,
+          },
+          ...prev.slice(0, 9),
+        ]);
+      }
       return mapApiDocument(created, projectNameMap);
     },
-    [accessToken, projectNameMap, refreshDocuments]
+    [accessToken, projectNameMap, refreshDocuments, userPreferences]
   );
 
   const deleteDocument = useCallback(
@@ -468,19 +543,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (payload: ProjectCreatePayload): Promise<ProjectItem> => {
       const created = await createProjectApi(payload);
       await refreshProjects();
-      setNotifications((prev) => [
-        {
-          id: `notif-${Date.now()}`,
-          title: `Project "${created.name}" created`,
-          description: "Saved to PostgreSQL.",
-          time: "Just now",
-          read: false,
-        },
-        ...prev.slice(0, 9),
-      ]);
+      if (shouldEmitNotification(userPreferences, "general")) {
+        setNotifications((prev) => [
+          {
+            id: `notif-${Date.now()}`,
+            title: `Project "${created.name}" created`,
+            description: "Saved to PostgreSQL.",
+            time: "Just now",
+            read: false,
+          },
+          ...prev.slice(0, 9),
+        ]);
+      }
       return mapApiProject(created);
     },
-    [refreshProjects]
+    [refreshProjects, userPreferences]
   );
 
   const updateProject = useCallback(
@@ -688,7 +765,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     updateProject,
     deleteProject,
     activities,
-    agents,
     conversations,
     activeConversationId,
     setActiveConversationId,
@@ -701,6 +777,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     notifications: effectiveNotifications,
     unreadNotificationsCount,
     markAllNotificationsRead,
+    userPreferences,
+    refreshPreferences,
+    notifyEvent,
     theme,
     toggleTheme,
     globalSearchOpen,

@@ -3,6 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import {
+  Activity,
   BarChart2,
   Database,
   FileText,
@@ -10,9 +11,9 @@ import {
   MessageSquareText,
 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { GitHubMarkIcon } from "@/components/ui/GitHubMarkIcon";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { useApp } from "@/context/AppContext";
 import type { ActivityItem } from "@/types";
 
 function ActivityIcon({ iconKey }: { iconKey: ActivityItem["iconKey"] }) {
@@ -33,62 +34,68 @@ function ActivityIcon({ iconKey }: { iconKey: ActivityItem["iconKey"] }) {
   }
 }
 
-export function RecentActivityCard() {
-  const { activities, isLoadingDocuments, isLoadingProjects } = useApp();
-  const isLoading =
-    (isLoadingDocuments || isLoadingProjects) && activities.length === 0;
+interface RecentActivityCardProps {
+  activities: ActivityItem[];
+  loading: boolean;
+}
 
+export function RecentActivityCard({ activities, loading }: RecentActivityCardProps) {
   return (
-    <Card className="flex h-full flex-col p-5">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-          Recent Activity
-        </h2>
+    <Card variant="glass" className="flex h-full flex-col p-5">
+      <div className="mb-3.5 flex items-center justify-between gap-2">
+        <div>
+          <h2 className="text-[15px] font-semibold text-[var(--text-strong)]">
+            Recent Activity
+          </h2>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            Live documents, projects, agents, reports &amp; repo syncs
+          </p>
+        </div>
         <Link
           href="/documents"
           className="text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
         >
-          View All
+          View Docs
         </Link>
       </div>
 
-      {isLoading ? (
+      {loading && activities.length === 0 ? (
         <div className="space-y-3 flex-1">
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-11 w-full" />
+          <Skeleton className="h-11 w-full" />
+          <Skeleton className="h-11 w-full" />
+          <Skeleton className="h-11 w-full" />
         </div>
       ) : activities.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border-divider)] p-6 text-center">
-          <p className="text-xs font-medium text-[var(--text-secondary)]">
-            No recent workspace activity
-          </p>
-          <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-            Create a project or upload a document to see live PostgreSQL events.
-          </p>
+        <div className="flex-1 flex flex-col justify-center">
+          <EmptyState
+            title="No recorded workspace activity"
+            description="Upload a document, run an agent, generate a report, or sync a GitHub repository to view live activity."
+            icon={<Activity className="h-5 w-5" />}
+          />
         </div>
       ) : (
-        <div className="flex-1 space-y-3">
-          {activities.slice(0, 5).map((item) => (
+        <div className="flex-1 space-y-2">
+          {activities.slice(0, 6).map((item) => (
             <div
               key={item.id}
-              className="flex items-center justify-between gap-3 rounded-lg px-1 py-1 transition-colors hover:bg-[var(--bg-surface)]/60"
+              className="flex items-center justify-between gap-3 rounded-xl border border-transparent px-2.5 py-2 transition-colors hover:border-[var(--cosmic-rim-border)] hover:bg-[var(--bg-surface)]/55"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)]">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--cosmic-rim-border)] bg-[var(--bg-surface)]">
                   <ActivityIcon iconKey={item.iconKey} />
                 </div>
                 <div className="min-w-0">
                   <p className="truncate text-[13px] font-medium text-[var(--text-primary)]">
                     {item.title}
                   </p>
-                  <p className="truncate text-[11.5px] text-[var(--text-muted)]">
+                  <p className="truncate text-[11px] text-[var(--text-muted)]">
                     {item.description}
                   </p>
                 </div>
               </div>
 
-              <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
+              <span className="shrink-0 text-[11px] text-[var(--text-muted)] tabular-nums">
                 {item.timestamp}
               </span>
             </div>

@@ -168,3 +168,194 @@ class GitHubAlreadyClassifiedError(GitHubError):
             status_code=409,
             code="GITHUB_ALREADY_CLASSIFIED",
         )
+
+
+class GitHubSnapshotChangedError(GitHubError):
+    def __init__(
+        self,
+        *,
+        active_sync_id: object | None = None,
+        message: str | None = None,
+    ) -> None:
+        self.active_sync_id = active_sync_id
+        if message is None:
+            if active_sync_id is not None:
+                message = (
+                    "Repository snapshot changed since requested sync_id "
+                    f"(GITHUB_SNAPSHOT_CHANGED). active_sync_id={active_sync_id}"
+                )
+            else:
+                message = (
+                    "Repository snapshot changed or is no longer active "
+                    "(GITHUB_SNAPSHOT_CHANGED)."
+                )
+        super().__init__(
+            message,
+            status_code=409,
+            code="GITHUB_SNAPSHOT_CHANGED",
+        )
+
+
+class GitHubInvalidPathError(GitHubError):
+    def __init__(
+        self,
+        message: str = (
+            "Invalid repository path or search filter (GITHUB_INVALID_PATH)."
+        ),
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=422,
+            code="GITHUB_INVALID_PATH",
+        )
+
+
+class GitHubFileContentUnavailableError(GitHubError):
+    def __init__(
+        self,
+        message: str = (
+            "Sanitized file content is unavailable for this repository entry "
+            "(GITHUB_FILE_CONTENT_UNAVAILABLE)."
+        ),
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=422,
+            code="GITHUB_FILE_CONTENT_UNAVAILABLE",
+        )
+
+
+class GitHubContentUnavailableError(GitHubError):
+    def __init__(
+        self,
+        message: str = (
+            "Sanitized file content could not be verified or retrieved from storage "
+            "(GITHUB_CONTENT_UNAVAILABLE)."
+        ),
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=409,
+            code="GITHUB_CONTENT_UNAVAILABLE",
+        )
+
+
+class GitHubUnsupportedEncodingError(GitHubError):
+    def __init__(
+        self,
+        message: str = (
+            "Stored sanitized content could not be decoded as strict UTF-8 "
+            "(GITHUB_UNSUPPORTED_ENCODING)."
+        ),
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=415,
+            code="GITHUB_UNSUPPORTED_ENCODING",
+        )
+
+
+class GitHubContentRateLimitError(GitHubRateLimitError):
+    def __init__(
+        self,
+        *,
+        retry_after_seconds: int,
+        message: str = (
+            "GitHub file content rate limit exceeded. Please wait briefly before retrying "
+            "(GITHUB_CONTENT_RATE_LIMITED)."
+        ),
+    ) -> None:
+        super().__init__(message, retry_after_seconds=retry_after_seconds)
+        self.code = "GITHUB_CONTENT_RATE_LIMITED"
+
+
+class GitHubDependencyAnalysisRequiresSourcesError(GitHubError):
+    def __init__(
+        self,
+        message: str = (
+            "Dependency analysis requires an active Stage 2B source snapshot "
+            "(GITHUB_DEPENDENCY_REQUIRES_SOURCES)."
+        ),
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=409,
+            code="GITHUB_DEPENDENCY_REQUIRES_SOURCES",
+        )
+
+
+class GitHubAlreadyAnalyzedDependenciesError(GitHubError):
+    def __init__(
+        self,
+        message: str = (
+            "Active snapshot dependencies are already analyzed for this analyzer version "
+            "(GITHUB_DEPENDENCIES_ALREADY_ANALYZED). Set force=true to re-analyze."
+        ),
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=409,
+            code="GITHUB_DEPENDENCIES_ALREADY_ANALYZED",
+        )
+
+
+class GitHubVulnerabilityScanRequiresDependenciesError(GitHubError):
+    def __init__(
+        self,
+        message: str = (
+            "Vulnerability scanning requires a completed Stage 3C dependency analysis run "
+            "on the active repository snapshot (GITHUB_VULN_REQUIRES_DEPENDENCIES)."
+        ),
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=409,
+            code="GITHUB_VULN_REQUIRES_DEPENDENCIES",
+        )
+
+
+class GitHubAlreadyScannedVulnerabilitiesError(GitHubError):
+    def __init__(
+        self,
+        message: str = (
+            "Active dependency snapshot already has a completed vulnerability scan for this "
+            "scanner version (GITHUB_VULN_ALREADY_SCANNED). Set force=true or force_refresh=true to re-scan."
+        ),
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=409,
+            code="GITHUB_VULN_ALREADY_SCANNED",
+        )
+
+
+class GitHubVulnerabilityFindingNotFoundError(GitHubError):
+    def __init__(
+        self,
+        message: str = (
+            "Repository vulnerability finding was not found "
+            "(GITHUB_VULN_FINDING_NOT_FOUND)."
+        ),
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=404,
+            code="GITHUB_VULN_FINDING_NOT_FOUND",
+        )
+
+
+class OsvUpstreamError(GitHubError):
+    """Typed upstream failure from api.osv.dev (rate-limit, timeout, 5xx, malformed)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = 502,
+        code: str = "OSV_UPSTREAM_ERROR",
+        retry_after_seconds: int | None = None,
+        retryable: bool = False,
+    ) -> None:
+        self.retry_after_seconds = retry_after_seconds
+        self.retryable = retryable
+        super().__init__(message, status_code=status_code, code=code)

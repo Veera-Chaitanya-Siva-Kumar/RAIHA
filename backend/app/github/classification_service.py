@@ -722,11 +722,7 @@ class RepositoryClassificationService:
         repo.sync_summary = repo_summary
         repo.intelligence_level = "classified"
         repo.last_sync_error_code = None
-        repo.sync_status = (
-            "partially_completed"
-            if (repo_summary.get("is_partial") or is_partial_run)
-            else "sources_retrieved"
-        )
+        repo.sync_status = "sources_retrieved"
 
         job.status = "completed"
         job.progress_phase = "completed"

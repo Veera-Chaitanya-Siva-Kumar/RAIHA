@@ -60,6 +60,26 @@ html[data-theme="dark"] {
   --status-info-text: #93C5FD;
   --code-string-text: #93C5FD;
 
+  /* Cosmic Monochrome Design Tokens */
+  --cosmic-card-bg: linear-gradient(165deg, rgba(24, 29, 34, 0.9) 0%, rgba(14, 17, 21, 0.95) 55%, rgba(10, 12, 15, 0.98) 100%);
+  --cosmic-card-elevated-bg: linear-gradient(165deg, rgba(31, 37, 44, 0.94) 0%, rgba(16, 19, 24, 0.98) 100%);
+  --cosmic-glass-bg: rgba(13, 16, 20, 0.78);
+  --cosmic-rim-border: rgba(255, 255, 255, 0.13);
+  --cosmic-rim-hover: rgba(255, 255, 255, 0.28);
+  --cosmic-rim-active: rgba(255, 255, 255, 0.5);
+  --cosmic-specular-line: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.08) 18%, rgba(255, 255, 255, 0.36) 50%, rgba(255, 255, 255, 0.08) 82%, transparent 100%);
+  --cosmic-hero-bg: radial-gradient(115% 110% at 88% 18%, rgba(255, 255, 255, 0.08) 0%, rgba(16, 19, 24, 0.94) 46%, #090B0E 100%);
+  --cosmic-hero-scrim: linear-gradient(90deg, rgba(8, 10, 12, 0.96) 0%, rgba(8, 10, 12, 0.84) 44%, rgba(8, 10, 12, 0.32) 76%, rgba(8, 10, 12, 0.12) 100%);
+  --cosmic-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --cosmic-glow-soft: 0 0 28px -8px rgba(255, 255, 255, 0.14);
+  --cosmic-btn-glow: 0 0 20px -4px rgba(255, 255, 255, 0.34);
+  --cosmic-star-color: rgba(255, 255, 255, 0.9);
+  --cosmic-shimmer-base: #15191D;
+  --cosmic-shimmer-highlight: #232931;
+  --cosmic-art-filter: none;
+  --cosmic-art-blend: screen;
+  --cosmic-art-opacity: 0.76;
+
   color-scheme: dark;
 }
 
@@ -122,6 +142,26 @@ html[data-theme="light"] {
   --status-info-text: #1D4ED8;
   --code-string-text: #0369A1;
 
+  /* Cosmic Monochrome Design Tokens (Light Clarity Mode) */
+  --cosmic-card-bg: linear-gradient(165deg, rgba(255, 255, 255, 0.98) 0%, rgba(246, 248, 251, 0.96) 100%);
+  --cosmic-card-elevated-bg: linear-gradient(165deg, #FFFFFF 0%, #F1F4F8 100%);
+  --cosmic-glass-bg: rgba(255, 255, 255, 0.88);
+  --cosmic-rim-border: rgba(17, 20, 24, 0.1);
+  --cosmic-rim-hover: rgba(17, 20, 24, 0.24);
+  --cosmic-rim-active: rgba(17, 20, 24, 0.55);
+  --cosmic-specular-line: linear-gradient(90deg, transparent 0%, rgba(17, 20, 24, 0.06) 18%, rgba(17, 20, 24, 0.22) 50%, rgba(17, 20, 24, 0.06) 82%, transparent 100%);
+  --cosmic-hero-bg: radial-gradient(115% 110% at 88% 18%, rgba(17, 20, 24, 0.05) 0%, rgba(247, 249, 252, 0.97) 48%, #FFFFFF 100%);
+  --cosmic-hero-scrim: linear-gradient(90deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.88) 44%, rgba(255, 255, 255, 0.48) 78%, rgba(255, 255, 255, 0.18) 100%);
+  --cosmic-shadow: 0 10px 28px -12px rgba(15, 23, 42, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --cosmic-glow-soft: 0 8px 24px -10px rgba(17, 20, 24, 0.12);
+  --cosmic-btn-glow: 0 6px 16px -4px rgba(17, 20, 24, 0.25);
+  --cosmic-star-color: rgba(17, 20, 24, 0.65);
+  --cosmic-shimmer-base: #ECEFF3;
+  --cosmic-shimmer-highlight: #F7F9FB;
+  --cosmic-art-filter: invert(1) contrast(1.06);
+  --cosmic-art-blend: multiply;
+  --cosmic-art-opacity: 0.26;
+
   color-scheme: light;
 }
 
@@ -156,4 +196,74 @@ body {
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-hover);
+}
+
+/* Cosmic monochrome glass surface & subtle specular lighting */
+.cosmic-card {
+  background: var(--cosmic-card-bg);
+  border-color: var(--cosmic-rim-border);
+  box-shadow: var(--cosmic-shadow);
+}
+
+.cosmic-card-interactive {
+  background: var(--cosmic-card-bg);
+  border-color: var(--cosmic-rim-border);
+  box-shadow: var(--cosmic-shadow);
+  transition: border-color 180ms ease, box-shadow 200ms ease, transform 180ms ease;
+}
+
+.cosmic-card-interactive:hover {
+  border-color: var(--cosmic-rim-hover);
+  box-shadow: var(--cosmic-shadow), var(--cosmic-glow-soft);
+}
+
+.cosmic-specular-edge {
+  background: var(--cosmic-specular-line);
+}
+
+@keyframes cosmicShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.cosmic-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--cosmic-shimmer-base) 25%,
+    var(--cosmic-shimmer-highlight) 50%,
+    var(--cosmic-shimmer-base) 75%
+  );
+  background-size: 200% 100%;
+  animation: cosmicShimmer 1.8s ease-in-out infinite;
+}
+
+@keyframes cosmicEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.cosmic-modal-enter {
+  animation: cosmicEnter 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cosmic-skeleton {
+    animation: none;
+  }
+  .cosmic-modal-enter {
+    animation: none;
+  }
+  .cosmic-card-interactive {
+    transition: none;
+  }
 }

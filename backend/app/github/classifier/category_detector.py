@@ -18,6 +18,8 @@ _LOCKFILES = frozenset(
         "go.sum",
         "composer.lock",
         "gemfile.lock",
+        "gradle.lockfile",
+        "packages.lock.json",
         "shrinkwrap.yaml",
         "flake.lock",
     }

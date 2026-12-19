@@ -1,12 +1,25 @@
 import hashlib
+import hmac
 import os
+import stat
 import tempfile
-from pathlib import Path
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Protocol
 
 
 class StorageError(Exception):
     """Raised when reading, writing, or deleting stored files fails."""
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedBoundedRead:
+    """Single-handle SHA-256 verified bounded byte slice from local storage."""
+
+    data: bytes
+    total_bytes: int
+    truncated: bool
+    sha256_hex: str
 
 
 class StorageBackend(Protocol):
@@ -41,17 +54,58 @@ class LocalStorageBackend:
     """Local disk storage strictly confined outside public static directories."""
 
     def __init__(self, root_dir: Path) -> None:
-        self.root_dir = root_dir.resolve()
+        self.root_dir = self._normalize_resolved_path(root_dir.resolve())
         self.root_dir.mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def _normalize_resolved_path(resolved: Path) -> Path:
+        """Strip Windows extended-length drive prefix only from OS-resolved local paths."""
+        if os.name == "nt":
+            text = str(resolved)
+            if (
+                len(text) > 6
+                and text.startswith("\\\\?\\")
+                and not text.startswith("\\\\?\\UNC\\")
+                and text[4].isalpha()
+                and text[5:7] == ":\\"
+            ):
+                return Path(text[4:])
+        return resolved
 
     def safe_resolve(self, storage_key: str) -> Path:
         return self._safe_resolve(storage_key)
 
     def _safe_resolve(self, storage_key: str) -> Path:
-        if not storage_key or "\x00" in storage_key:
+        if not isinstance(storage_key, str) or not storage_key or "\x00" in storage_key:
             raise StorageError("Invalid storage key.")
-        normalized = storage_key.lstrip("/\\")
-        candidate = (self.root_dir / normalized).resolve()
+        if storage_key.startswith(("/", "\\")):
+            raise StorageError("Absolute or UNC storage keys are not allowed.")
+
+        win_probe = PureWindowsPath(storage_key)
+        posix_probe = PurePosixPath(storage_key)
+        if win_probe.drive or win_probe.is_absolute() or posix_probe.is_absolute() or ":" in storage_key:
+            raise StorageError("Drive-qualified or absolute storage keys are not allowed.")
+
+        segments = storage_key.replace("\\", "/").split("/")
+        if any(seg in ("", ".", "..") for seg in segments):
+            raise StorageError("Invalid or traversing path segment in storage key.")
+
+        rel_path = PurePosixPath(*segments)
+        lexical_target = Path(os.path.normpath(self.root_dir / rel_path))
+        if not lexical_target.is_relative_to(self.root_dir):
+            raise StorageError("Path traversal attempt blocked.")
+
+        cursor = self.root_dir
+        for seg in segments:
+            cursor = cursor / seg
+            if cursor.is_symlink() or (
+                hasattr(os.path, "isjunction") and os.path.isjunction(cursor)
+            ):
+                raise StorageError("Symlinks and junctions are not permitted in local storage.")
+            if not cursor.exists():
+                break
+
+        candidate = self._normalize_resolved_path((self.root_dir / rel_path).resolve())
         if not candidate.is_relative_to(self.root_dir):
             raise StorageError("Path traversal attempt blocked.")
         return candidate
@@ -122,6 +176,65 @@ class LocalStorageBackend:
                 return handle.read(max_bytes)
         except OSError as exc:
             raise StorageError("Failed to read file from local storage.") from exc
+
+    def read_verified_bounded(
+        self,
+        storage_key: str,
+        *,
+        expected_sha256: str,
+        max_bytes: int,
+    ) -> VerifiedBoundedRead:
+        """Open file once, verify full-file SHA-256 while streaming, and return <= max_bytes."""
+        if (
+            not isinstance(expected_sha256, str)
+            or len(expected_sha256) != 64
+            or any(ch not in "0123456789abcdefABCDEF" for ch in expected_sha256)
+        ):
+            raise StorageError("Expected SHA-256 digest must be 64 hexadecimal characters.")
+        if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes < 0:
+            raise StorageError("max_bytes must be a non-negative integer.")
+
+        expected_norm = expected_sha256.lower()
+        target = self._safe_resolve(storage_key)
+        chunk_size = 65_536
+        hasher = hashlib.sha256()
+        buffer = bytearray()
+        total_bytes = 0
+        remaining = max_bytes
+
+        try:
+            with open(target, "rb") as handle:
+                st = os.fstat(handle.fileno())
+                if not stat.S_ISREG(st.st_mode):
+                    raise StorageError("Stored object is not a regular file.")
+                while True:
+                    chunk = handle.read(chunk_size)
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    hasher.update(chunk)
+                    if remaining > 0:
+                        take = chunk[:remaining]
+                        buffer.extend(take)
+                        remaining -= len(take)
+        except StorageError:
+            buffer.clear()
+            raise
+        except OSError as exc:
+            buffer.clear()
+            raise StorageError("Stored file could not be read.") from exc
+
+        actual_hex = hasher.hexdigest().lower()
+        if not hmac.compare_digest(actual_hex, expected_norm):
+            buffer.clear()
+            raise StorageError("Stored file integrity verification failed.")
+
+        return VerifiedBoundedRead(
+            data=bytes(buffer),
+            total_bytes=total_bytes,
+            truncated=(total_bytes > max_bytes),
+            sha256_hex=actual_hex,
+        )
 
     def delete(self, storage_key: str) -> None:
         target = self._safe_resolve(storage_key)

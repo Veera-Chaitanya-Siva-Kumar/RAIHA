@@ -1,3 +1,8 @@
+import type {
+  ApiAgentExecutionToolTrace,
+  ApiAgentWebCitation,
+} from "@/lib/api/types";
+
 export type DocumentFileType = "PDF" | "DOCX" | "CSV" | "FIGMA" | "TXT" | "CODE";
 
 export interface DocumentItem {
@@ -25,6 +30,8 @@ export interface ProjectItem {
   name: string;
   description: string | null;
   ownerId: string;
+  status: string;
+  documentCount: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -123,7 +130,15 @@ export interface ChatMessage {
   attachments?: ChatAttachment[];
   feedback?: "up" | "down" | null;
   citations?: ChatCitation[];
+  webSources?: ApiAgentWebCitation[];
+  toolsUsed?: string[];
+  toolTrace?: ApiAgentExecutionToolTrace[];
   grounding?: ChatGroundingInfo;
+  provider?: string | null;
+  model?: string | null;
+  latencyMs?: number | null;
+  totalTokens?: number | null;
+  isStreaming?: boolean;
   error?: ChatMessageError;
 }
 
@@ -162,4 +177,5 @@ export interface ToastMessage {
   title: string;
   description?: string;
   variant?: "default" | "success" | "warning" | "error";
+  category?: "general" | "document_status" | "agent_report_completion";
 }

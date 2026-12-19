@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
+import threading
+import time
 import uuid
 from collections.abc import Sequence
+from functools import lru_cache
 
 import httpx
 from qdrant_client import QdrantClient, models
@@ -24,7 +27,7 @@ from app.ai.vector_store.models import (
     VectorPointRecord,
     VectorSearchHit,
 )
-from app.core.config import Settings, get_settings
+from app.core.config import Settings, get_env_file_signature, get_settings
 
 _SAFE_COLLECTION_CHAR_RE = re.compile(r"[^a-z0-9_]+")
 _PAYLOAD_INDEX_FIELDS = ("user_id", "document_id", "project_id")
@@ -59,10 +62,14 @@ class QdrantVectorStore:
         timeout_seconds: float = 15.0,
         collection_prefix: str = "raiha_chunks",
         client: QdrantClient | None = None,
+        compatibility_ttl_seconds: float = 60.0,
     ) -> None:
         self._url = url
         self._timeout = timeout_seconds
         self.collection_prefix = sanitize_collection_segment(collection_prefix)
+        self._compat_ttl = max(0.0, compatibility_ttl_seconds)
+        self._compat_lock = threading.Lock()
+        self._compat_cache: dict[tuple[str, int, str], float] = {}
         self._client = (
             client
             if client is not None
@@ -73,6 +80,44 @@ class QdrantVectorStore:
                 prefer_grpc=False,
             )
         )
+
+    def _is_collection_compat_cached(
+        self,
+        collection_name: str,
+        expected_dimensions: int,
+        expected_distance: models.Distance,
+    ) -> bool:
+        if self._compat_ttl <= 0:
+            return False
+        key = (collection_name, expected_dimensions, expected_distance.value)
+        with self._compat_lock:
+            expires_at = self._compat_cache.get(key)
+            if expires_at is None:
+                return False
+            if time.monotonic() >= expires_at:
+                self._compat_cache.pop(key, None)
+                return False
+            return True
+
+    def _mark_collection_compat_cached(
+        self,
+        collection_name: str,
+        expected_dimensions: int,
+        expected_distance: models.Distance,
+    ) -> None:
+        if self._compat_ttl <= 0:
+            return
+        key = (collection_name, expected_dimensions, expected_distance.value)
+        with self._compat_lock:
+            self._compat_cache[key] = time.monotonic() + self._compat_ttl
+
+    def _invalidate_collection_cache(self, collection_name: str | None = None) -> None:
+        with self._compat_lock:
+            if collection_name is None:
+                self._compat_cache.clear()
+            else:
+                for k in [k for k in self._compat_cache if k[0] == collection_name]:
+                    self._compat_cache.pop(k, None)
 
     def collection_name_for(self, model_id: str, dimensions: int) -> str:
         return build_collection_name(self.collection_prefix, model_id, dimensions)
@@ -127,6 +172,132 @@ class QdrantVectorStore:
                 collections_count=None,
             )
 
+    def get_collection_overview(
+        self,
+        *,
+        model_id: str,
+        dimensions: int,
+        user_id: uuid.UUID,
+    ) -> dict[str, object]:
+        """Return safe, user-scoped Qdrant health and collection stats."""
+        health = self.health_check()
+        collection_name = self.collection_name_for(model_id, dimensions)
+        if health.status != "healthy":
+            return {
+                "qdrant_status": health.status,
+                "qdrant_detail": health.detail,
+                "collections_count": None,
+                "collection_name": collection_name,
+                "collection_exists": False,
+                "collection_compatible": None,
+                "collection_points_count": None,
+                "collection_indexed_vectors_count": None,
+                "user_vectors_count": None,
+            }
+
+        try:
+            exists = bool(
+                self._client.collection_exists(collection_name=collection_name)
+            )
+        except Exception as exc:
+            err = self._translate_exception(
+                exc, operation="collection_exists", collection_name=collection_name
+            )
+            return {
+                "qdrant_status": "unavailable",
+                "qdrant_detail": err.message,
+                "collections_count": health.collections_count,
+                "collection_name": collection_name,
+                "collection_exists": False,
+                "collection_compatible": None,
+                "collection_points_count": None,
+                "collection_indexed_vectors_count": None,
+                "user_vectors_count": None,
+            }
+
+        if not exists:
+            return {
+                "qdrant_status": "healthy",
+                "qdrant_detail": "Qdrant connected; collection will be created on first indexed document.",
+                "collections_count": health.collections_count,
+                "collection_name": collection_name,
+                "collection_exists": False,
+                "collection_compatible": None,
+                "collection_points_count": 0,
+                "collection_indexed_vectors_count": 0,
+                "user_vectors_count": 0,
+            }
+
+        compatible = True
+        detail = health.detail
+        try:
+            self.verify_collection_compatibility(
+                collection_name, expected_dimensions=dimensions
+            )
+        except VectorStoreCompatibilityError as exc:
+            compatible = False
+            detail = exc.message
+
+        points_count: int | None = None
+        indexed_vectors_count: int | None = None
+        user_vectors_count: int | None = None
+        try:
+            info = self._client.get_collection(collection_name=collection_name)
+            raw_points = getattr(info, "points_count", None)
+            raw_indexed = getattr(info, "indexed_vectors_count", None)
+            points_count = int(raw_points) if raw_points is not None else None
+            indexed_vectors_count = (
+                int(raw_indexed) if raw_indexed is not None else points_count
+            )
+            count_res = self._client.count(
+                collection_name=collection_name,
+                count_filter=self._build_filter(user_id=user_id),
+                exact=True,
+            )
+            raw_user_cnt = getattr(count_res, "count", None)
+            user_vectors_count = int(raw_user_cnt) if raw_user_cnt is not None else None
+        except Exception as exc:
+            err = self._translate_exception(
+                exc, operation="collection_stats", collection_name=collection_name
+            )
+            detail = err.message
+
+        return {
+            "qdrant_status": "healthy",
+            "qdrant_detail": detail,
+            "collections_count": health.collections_count,
+            "collection_name": collection_name,
+            "collection_exists": True,
+            "collection_compatible": compatible,
+            "collection_points_count": points_count,
+            "collection_indexed_vectors_count": indexed_vectors_count,
+            "user_vectors_count": user_vectors_count,
+        }
+
+    def update_document_project_payload(
+        self,
+        collection_name: str,
+        *,
+        document_id: uuid.UUID,
+        user_id: uuid.UUID,
+        project_id: uuid.UUID | None,
+    ) -> None:
+        """Update payload project_id for an indexed document without re-embedding."""
+        try:
+            if not self._client.collection_exists(collection_name=collection_name):
+                return
+            self._client.set_payload(
+                collection_name=collection_name,
+                payload={"project_id": str(project_id) if project_id is not None else None},
+                points=models.FilterSelector(
+                    filter=self._build_filter(user_id=user_id, document_id=document_id)
+                ),
+                wait=True,
+            )
+        except Exception:
+            # Best-effort payload sync; PostgreSQL remains source of truth for project filtering
+            pass
+
     def verify_collection_compatibility(
         self,
         collection_name: str,
@@ -135,9 +306,15 @@ class QdrantVectorStore:
         expected_distance: models.Distance = models.Distance.COSINE,
     ) -> None:
         """Verify an existing Qdrant collection strictly matches expected vectors & distance."""
+        if self._is_collection_compat_cached(
+            collection_name, expected_dimensions, expected_distance
+        ):
+            return
+
         try:
             info = self._client.get_collection(collection_name=collection_name)
         except Exception as exc:
+            self._invalidate_collection_cache(collection_name)
             raise self._translate_exception(
                 exc, operation="get_collection", collection_name=collection_name
             ) from exc
@@ -161,6 +338,9 @@ class QdrantVectorStore:
                 f"expected={expected_distance.value}, existing={vectors_cfg.distance}.",
                 collection_name=collection_name,
             )
+        self._mark_collection_compat_cached(
+            collection_name, expected_dimensions, expected_distance
+        )
 
     def ensure_collection(self, *, model_id: str, dimensions: int) -> str:
         """Ensure the model/dimension-scoped collection exists and passes compatibility checks."""
@@ -425,17 +605,20 @@ class QdrantVectorStore:
         score_threshold: float | None = None,
     ) -> list[VectorSearchHit]:
         """Run a strictly user-scoped filtered similarity query (internal helper)."""
-        try:
-            if not self._client.collection_exists(collection_name=collection_name):
-                return []
-        except Exception as exc:
-            raise self._translate_exception(
-                exc, operation="collection_exists", collection_name=collection_name
-            ) from exc
+        if not self._is_collection_compat_cached(
+            collection_name, expected_dimensions, models.Distance.COSINE
+        ):
+            try:
+                if not self._client.collection_exists(collection_name=collection_name):
+                    return []
+            except Exception as exc:
+                raise self._translate_exception(
+                    exc, operation="collection_exists", collection_name=collection_name
+                ) from exc
 
-        self.verify_collection_compatibility(
-            collection_name, expected_dimensions=expected_dimensions
-        )
+            self.verify_collection_compatibility(
+                collection_name, expected_dimensions=expected_dimensions
+            )
         if len(query_vector) != expected_dimensions:
             raise VectorStoreCompatibilityError(
                 f"Query vector dimension {len(query_vector)} does not match "
@@ -486,9 +669,11 @@ class QdrantVectorStore:
         return hits
 
 
-def build_qdrant_vector_store(settings: Settings | None = None) -> QdrantVectorStore:
-    """Construct QdrantVectorStore from application settings."""
-    active_settings = settings or get_settings()
+@lru_cache(maxsize=2)
+def _get_cached_qdrant_vector_store(
+    _env_signature: tuple[int, int] | None,
+) -> QdrantVectorStore:
+    active_settings = get_settings()
     return QdrantVectorStore(
         url=active_settings.qdrant_url,
         api_key=active_settings.qdrant_api_key.get_secret_value()
@@ -496,4 +681,20 @@ def build_qdrant_vector_store(settings: Settings | None = None) -> QdrantVectorS
         else None,
         timeout_seconds=active_settings.qdrant_timeout_seconds,
         collection_prefix=active_settings.qdrant_collection_prefix,
+        compatibility_ttl_seconds=active_settings.qdrant_compatibility_ttl_seconds,
+    )
+
+
+def build_qdrant_vector_store(settings: Settings | None = None) -> QdrantVectorStore:
+    """Construct or return cached QdrantVectorStore reusing HTTP keep-alive connections."""
+    if settings is None:
+        return _get_cached_qdrant_vector_store(get_env_file_signature())
+    return QdrantVectorStore(
+        url=settings.qdrant_url,
+        api_key=settings.qdrant_api_key.get_secret_value()
+        if settings.qdrant_api_key
+        else None,
+        timeout_seconds=settings.qdrant_timeout_seconds,
+        collection_prefix=settings.qdrant_collection_prefix,
+        compatibility_ttl_seconds=settings.qdrant_compatibility_ttl_seconds,
     )

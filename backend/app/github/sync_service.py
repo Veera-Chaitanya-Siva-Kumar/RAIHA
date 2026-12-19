@@ -6,6 +6,9 @@ import asyncio
 import hashlib
 import logging
 import posixpath
+import random
+import re
+import time
 import uuid
 from collections import Counter, deque
 from datetime import datetime, timezone
@@ -52,6 +55,36 @@ from app.services.storage_service import LocalStorageBackend, StorageError
 logger = logging.getLogger("raiha.github.sync")
 
 _BATCH_COMMIT_SIZE = 20
+_BINARY_PLAINTEXT_KEY_RE = re.compile(
+    rb"-----BEGIN (?:RSA |DSA |EC |OPENSSH |PGP )?PRIVATE KEY-----"
+)
+
+
+def _is_non_retryable_scanner_error(exc: GitHubSecretRedactionError) -> bool:
+    msg = (exc.message or "").lower()
+    return any(
+        token in msg
+        for token in (
+            "verification",
+            "independent secret sweep",
+            "timed out",
+            "maximum scan",
+            "invalid scan",
+        )
+    )
+
+
+def _is_non_retryable_storage_error(exc: StorageError) -> bool:
+    msg = str(exc).lower()
+    return any(
+        token in msg
+        for token in (
+            "path traversal",
+            "invalid storage key",
+            "symlink",
+            "directory",
+        )
+    )
 
 
 def _utcnow() -> datetime:
@@ -74,9 +107,12 @@ class BudgetReservation:
         self,
         coordinator: RetrievalBudgetCoordinator,
         reserved_bytes: int,
+        *,
+        is_binary: bool = False,
     ) -> None:
         self._coordinator = coordinator
         self.reserved_bytes = reserved_bytes
+        self.is_binary = is_binary
         self._state = "active"  # active | committed | released
 
     async def adjust_actual(self, actual_bytes: int) -> bool:
@@ -90,15 +126,24 @@ class BudgetReservation:
 
 
 class RetrievalBudgetCoordinator:
-    """Coroutine-safe budget reservation preventing concurrent downloads from exceeding caps."""
+    """Coroutine-safe budget reservation capping total files plus independent text/binary byte pools."""
 
-    def __init__(self, *, max_files: int, max_bytes: int) -> None:
+    def __init__(
+        self,
+        *,
+        max_files: int,
+        max_bytes: int,
+        max_binary_bytes: int | None = None,
+    ) -> None:
         self.max_files = max_files
         self.max_bytes = max_bytes
+        self.max_binary_bytes = max_binary_bytes if max_binary_bytes is not None else max_bytes
         self.consumed_files = 0
         self.inflight_files = 0
         self.consumed_bytes = 0
         self.inflight_bytes = 0
+        self.consumed_binary_bytes = 0
+        self.inflight_binary_bytes = 0
         self._condition = asyncio.Condition()
 
     @property
@@ -109,21 +154,33 @@ class RetrievalBudgetCoordinator:
     def reserved_bytes(self) -> int:
         return self.consumed_bytes + self.inflight_bytes
 
-    async def reserve_or_wait(self, estimated_bytes: int) -> BudgetReservation | None:
+    @property
+    def reserved_binary_bytes(self) -> int:
+        return self.consumed_binary_bytes + self.inflight_binary_bytes
+
+    async def reserve_or_wait(
+        self, estimated_bytes: int, *, is_binary: bool = False
+    ) -> BudgetReservation | None:
         est = max(0, estimated_bytes)
         async with self._condition:
             while True:
                 if self.consumed_files + 1 > self.max_files:
                     return None
-                if self.consumed_bytes + est > self.max_bytes:
+                pool_consumed = self.consumed_binary_bytes if is_binary else self.consumed_bytes
+                pool_inflight = self.inflight_binary_bytes if is_binary else self.inflight_bytes
+                pool_max = self.max_binary_bytes if is_binary else self.max_bytes
+                if pool_consumed + est > pool_max:
                     return None
                 if (
                     self.consumed_files + self.inflight_files + 1 <= self.max_files
-                    and self.consumed_bytes + self.inflight_bytes + est <= self.max_bytes
+                    and pool_consumed + pool_inflight + est <= pool_max
                 ):
                     self.inflight_files += 1
-                    self.inflight_bytes += est
-                    return BudgetReservation(self, est)
+                    if is_binary:
+                        self.inflight_binary_bytes += est
+                    else:
+                        self.inflight_bytes += est
+                    return BudgetReservation(self, est, is_binary=is_binary)
                 if self.inflight_files <= 0:
                     return None
                 await self._condition.wait()
@@ -133,15 +190,26 @@ class RetrievalBudgetCoordinator:
         async with self._condition:
             if reservation._state != "active":
                 return False
-            other_inflight = max(0, self.inflight_bytes - reservation.reserved_bytes)
-            if self.consumed_bytes + other_inflight + actual > self.max_bytes:
-                reservation._state = "released"
-                self.inflight_files = max(0, self.inflight_files - 1)
-                self.inflight_bytes = other_inflight
-                reservation.reserved_bytes = 0
-                self._condition.notify_all()
-                return False
-            self.inflight_bytes = other_inflight + actual
+            if reservation.is_binary:
+                other_inflight = max(0, self.inflight_binary_bytes - reservation.reserved_bytes)
+                if self.consumed_binary_bytes + other_inflight + actual > self.max_binary_bytes:
+                    reservation._state = "released"
+                    self.inflight_files = max(0, self.inflight_files - 1)
+                    self.inflight_binary_bytes = other_inflight
+                    reservation.reserved_bytes = 0
+                    self._condition.notify_all()
+                    return False
+                self.inflight_binary_bytes = other_inflight + actual
+            else:
+                other_inflight = max(0, self.inflight_bytes - reservation.reserved_bytes)
+                if self.consumed_bytes + other_inflight + actual > self.max_bytes:
+                    reservation._state = "released"
+                    self.inflight_files = max(0, self.inflight_files - 1)
+                    self.inflight_bytes = other_inflight
+                    reservation.reserved_bytes = 0
+                    self._condition.notify_all()
+                    return False
+                self.inflight_bytes = other_inflight + actual
             reservation.reserved_bytes = actual
             self._condition.notify_all()
             return True
@@ -152,9 +220,15 @@ class RetrievalBudgetCoordinator:
                 return reservation._state == "committed"
             reservation._state = "committed"
             self.inflight_files = max(0, self.inflight_files - 1)
-            self.inflight_bytes = max(0, self.inflight_bytes - reservation.reserved_bytes)
             self.consumed_files += 1
-            self.consumed_bytes += reservation.reserved_bytes
+            if reservation.is_binary:
+                self.inflight_binary_bytes = max(
+                    0, self.inflight_binary_bytes - reservation.reserved_bytes
+                )
+                self.consumed_binary_bytes += reservation.reserved_bytes
+            else:
+                self.inflight_bytes = max(0, self.inflight_bytes - reservation.reserved_bytes)
+                self.consumed_bytes += reservation.reserved_bytes
             self._condition.notify_all()
             return True
 
@@ -164,7 +238,12 @@ class RetrievalBudgetCoordinator:
                 return
             reservation._state = "released"
             self.inflight_files = max(0, self.inflight_files - 1)
-            self.inflight_bytes = max(0, self.inflight_bytes - reservation.reserved_bytes)
+            if reservation.is_binary:
+                self.inflight_binary_bytes = max(
+                    0, self.inflight_binary_bytes - reservation.reserved_bytes
+                )
+            else:
+                self.inflight_bytes = max(0, self.inflight_bytes - reservation.reserved_bytes)
             reservation.reserved_bytes = 0
             self._condition.notify_all()
 
@@ -180,6 +259,8 @@ class GitHubRepositorySyncService:
         storage: LocalStorageBackend | None = None,
         scanner: IsolatedSecretScannerExecutor | None = None,
         classification_service: Any | None = None,
+        dependency_service: Any | None = None,
+        vulnerability_service: Any | None = None,
         settings: Settings | None = None,
     ) -> None:
         self.settings = settings or get_settings()
@@ -190,6 +271,8 @@ class GitHubRepositorySyncService:
         self.storage = storage or LocalStorageBackend(self.settings.resolved_storage_path)
         self._scanner = scanner
         self._classification_service = classification_service
+        self._dependency_service = dependency_service
+        self._vulnerability_service = vulnerability_service
 
     def _get_classification_service(self):
         if self._classification_service is None:
@@ -201,6 +284,27 @@ class GitHubRepositorySyncService:
                 settings=self.settings,
             )
         return self._classification_service
+
+    def _get_dependency_service(self):
+        if self._dependency_service is None:
+            from app.github.dependency_service import RepositoryDependencyService
+
+            self._dependency_service = RepositoryDependencyService(
+                job_manager=self.job_manager,
+                storage=self.storage,
+                settings=self.settings,
+            )
+        return self._dependency_service
+
+    def _get_vulnerability_service(self):
+        if self._vulnerability_service is None:
+            from app.github.vulnerability_service import RepositoryVulnerabilityService
+
+            self._vulnerability_service = RepositoryVulnerabilityService(
+                job_manager=self.job_manager,
+                settings=self.settings,
+            )
+        return self._vulnerability_service
 
     def _get_scanner(self) -> IsolatedSecretScannerExecutor:
         if self._scanner is None:
@@ -294,6 +398,24 @@ class GitHubRepositorySyncService:
             return False
         if row.retrieval_status != "retrieved":
             return False
+        if row.is_binary:
+            if row.redaction_status != "not_applicable":
+                return False
+            if (
+                row.size_bytes == 0
+                and row.sanitized_size_bytes == 0
+                and row.sanitized_storage_key is None
+                and row.sanitized_sha256 == hashlib.sha256(b"").hexdigest()
+            ):
+                return True
+            expected_binary_prefix = f"github_binary_assets/{row.owner_id}/{row.repository_id}/"
+            if (
+                not row.sanitized_storage_key
+                or not row.sanitized_storage_key.startswith(expected_binary_prefix)
+                or not row.sanitized_sha256
+            ):
+                return False
+            return self.storage.verify_sha256(row.sanitized_storage_key, row.sanitized_sha256)
         if row.redaction_status not in ("clean", "redacted"):
             return False
         if row.size_bytes == 0 and row.sanitized_size_bytes == 0 and row.sanitized_storage_key is None:
@@ -347,10 +469,25 @@ class GitHubRepositorySyncService:
                 else None
             )
 
-        # Classification-only dispatch BEFORE GitHub client access (zero GitHub HTTP requests)
+        # Classification & Dependency Analysis dispatch BEFORE GitHub client access (zero GitHub HTTP requests)
         if job_scope == "source_classification":
             return await asyncio.to_thread(
                 self._get_classification_service().execute_classification_job,
+                session_factory=session_factory,
+                job_id=job_id,
+                worker_id=worker_id,
+            )
+
+        if job_scope == "dependency_analysis":
+            return await asyncio.to_thread(
+                self._get_dependency_service().execute_dependency_analysis_job,
+                session_factory=session_factory,
+                job_id=job_id,
+                worker_id=worker_id,
+            )
+
+        if job_scope == "vulnerability_scan":
+            return await self._get_vulnerability_service().execute_vulnerability_scan_job(
                 session_factory=session_factory,
                 job_id=job_id,
                 worker_id=worker_id,
@@ -369,7 +506,12 @@ class GitHubRepositorySyncService:
 
         client = self.github_service.client
 
-        def _checkpoint(phase: str, completed: int = 0, total: int = 0) -> None:
+        def _checkpoint(
+            phase: str,
+            completed: int = 0,
+            total: int = 0,
+            live_summary: dict[str, Any] | None = None,
+        ) -> None:
             with session_factory() as db:
                 cancelled = self.job_manager.update_progress(
                     db,
@@ -378,13 +520,14 @@ class GitHubRepositorySyncService:
                     phase=phase,
                     completed=completed,
                     total=total,
+                    live_summary=live_summary,
                 )
             if cancelled:
                 raise _CancelledSyncError()
 
         activated_pipeline_sync_id: uuid.UUID | None = None
         try:
-            _checkpoint("fetching_metadata", 0, 2)
+            _checkpoint("discovering", 0, 2)
             remote_repo: GitHubRemoteRepoRecord = (
                 await self.github_service.run_with_token_session_factory(
                     session_factory,
@@ -404,7 +547,7 @@ class GitHubRepositorySyncService:
                 is_empty_repo = False
             else:
                 target_branch = remote_repo.default_branch or previous_branch
-                _checkpoint("resolving_branch", 1, 2)
+                _checkpoint("discovering", 1, 2)
                 try:
                     branch_head = await self.github_service.run_with_token_session_factory(
                         session_factory,
@@ -456,9 +599,15 @@ class GitHubRepositorySyncService:
                     summary.update(
                         {
                             "files_retrieved": 0,
+                            "files_clean": 0,
+                            "files_redacted": 0,
+                            "binary_assets_processed": 0,
                             "files_skipped": 0,
+                            "files_rejected_policy": 0,
                             "files_failed": 0,
                             "files_quarantined": 0,
+                            "files_retrying": 0,
+                            "files_remaining": 0,
                             "secrets_redacted_total": 0,
                             "sanitized_bytes_persisted": 0,
                         }
@@ -490,7 +639,11 @@ class GitHubRepositorySyncService:
                         staging_sync_id=staging_sync_id,
                         keep_job_active=(job_scope == "full_pipeline"),
                     )
-                if job_scope == "full_pipeline" and staging_sync_id is not None:
+                if (
+                    job_scope == "full_pipeline"
+                    and staging_sync_id is not None
+                    and finalized.status == "processing"
+                ):
                     return await self._run_pipeline_classification(
                         session_factory=session_factory,
                         job_id=job_id,
@@ -502,7 +655,7 @@ class GitHubRepositorySyncService:
             assert target_tree_sha is not None
             assert target_commit_sha is not None
 
-            _checkpoint("walking_tree", 0, 1)
+            _checkpoint("discovering", 0, 1)
             recursive_tree = await self.github_service.run_with_token_session_factory(
                 session_factory,
                 owner_id,
@@ -612,15 +765,21 @@ class GitHubRepositorySyncService:
             # Classify eligibility pre-fetch and load staged/active verification maps
             skipped_records: list[StagedFileRecord] = []
             eligible_items: list[tuple[GitHubTreeEntry, EligibilityDecision]] = []
+            invalid_paths_count = 0
             for entry in kept_entries:
                 if entry.entry_type == "tree":
                     continue
                 decision = evaluate_pre_fetch_eligibility(
                     entry,
                     max_file_bytes=self.settings.github_sync_max_file_bytes,
+                    retrieve_lockfiles=self.settings.github_sync_retrieve_lockfiles,
+                    max_lockfile_bytes=self.settings.github_sync_max_lockfile_bytes,
+                    retrieve_binary_assets=self.settings.github_sync_retrieve_binary_assets,
+                    max_binary_bytes=self.settings.github_sync_max_binary_bytes,
                 )
                 if not decision.eligible:
                     if decision.normalized_path is None:
+                        invalid_paths_count += 1
                         continue
                     skipped_records.append(
                         StagedFileRecord(
@@ -670,36 +829,49 @@ class GitHubRepositorySyncService:
             budget = RetrievalBudgetCoordinator(
                 max_files=self.settings.github_sync_max_fetch_files,
                 max_bytes=self.settings.github_sync_max_total_source_bytes,
+                max_binary_bytes=self.settings.github_sync_max_total_binary_bytes,
             )
             semaphore = asyncio.Semaphore(self.settings.github_sync_blob_concurrency)
             budget_hit = False
 
             to_process: list[tuple[GitHubTreeEntry, EligibilityDecision]] = []
-            reused_staged_count = 0
+            reused_staged_rows: list[GitHubRepositoryFile] = []
             carried_over_records: list[StagedFileRecord] = []
 
             for entry, decision in eligible_items:
                 path = decision.normalized_path
                 assert path is not None
                 staged_row = staged_by_path.get(path)
-                if staged_row is not None and self._is_verified_file_reusable(
-                    staged_row,
-                    expected_blob_sha=entry.sha,
-                    expected_sync_id=staging_sync_id,
-                    expected_commit_sha=target_commit_sha,
+                if (
+                    staged_row is not None
+                    and staged_row.is_binary == decision.is_binary
+                    and self._is_verified_file_reusable(
+                        staged_row,
+                        expected_blob_sha=entry.sha,
+                        expected_sync_id=staging_sync_id,
+                        expected_commit_sha=target_commit_sha,
+                    )
                 ):
-                    staged_res = await budget.reserve_or_wait(staged_row.size_bytes)
+                    staged_res = await budget.reserve_or_wait(
+                        staged_row.size_bytes, is_binary=decision.is_binary
+                    )
                     if staged_res is not None:
                         await staged_res.commit()
-                    reused_staged_count += 1
+                    reused_staged_rows.append(staged_row)
                     continue
 
                 active_row = active_by_path.get(path)
-                if active_row is not None and self._is_verified_file_reusable(
-                    active_row,
-                    expected_blob_sha=entry.sha,
+                if (
+                    active_row is not None
+                    and active_row.is_binary == decision.is_binary
+                    and self._is_verified_file_reusable(
+                        active_row,
+                        expected_blob_sha=entry.sha,
+                    )
                 ):
-                    carried_res = await budget.reserve_or_wait(active_row.size_bytes)
+                    carried_res = await budget.reserve_or_wait(
+                        active_row.size_bytes, is_binary=decision.is_binary
+                    )
                     if carried_res is None:
                         budget_hit = True
                         skipped_records.append(
@@ -709,7 +881,7 @@ class GitHubRepositorySyncService:
                                 blob_sha=entry.sha,
                                 size_bytes=entry.size or 0,
                                 sanitized_size_bytes=None,
-                                is_binary=False,
+                                is_binary=decision.is_binary,
                                 is_symlink=False,
                                 is_submodule=False,
                                 encoding=None,
@@ -770,6 +942,52 @@ class GitHubRepositorySyncService:
                         records=carried_over_records[i : i + 100],
                     )
 
+            reused_staged_count = len(reused_staged_rows)
+            total_blobs_to_process = len(to_process) + reused_staged_count + len(carried_over_records)
+            processed_so_far = reused_staged_count + len(carried_over_records)
+
+            live_counts: dict[str, int] = {
+                "blobs_discovered": blobs_discovered,
+                "files_retrieved": reused_staged_count + len(carried_over_records),
+                "files_clean": (
+                    sum(1 for r in reused_staged_rows if r.redaction_status == "clean")
+                    + sum(1 for r in carried_over_records if r.redaction_status == "clean")
+                ),
+                "files_redacted": (
+                    sum(1 for r in reused_staged_rows if r.redaction_status == "redacted")
+                    + sum(1 for r in carried_over_records if r.redaction_status == "redacted")
+                ),
+                "binary_assets_processed": (
+                    sum(1 for r in reused_staged_rows if r.is_binary)
+                    + sum(1 for r in carried_over_records if r.is_binary)
+                ),
+                "files_skipped": len(skipped_records),
+                "files_failed": 0,
+                "files_quarantined": 0,
+                "files_retrying": 0,
+                "files_remaining": len(to_process),
+            }
+            last_retry_checkpoint = 0.0
+
+            def _snapshot_live_summary() -> dict[str, int]:
+                snap = dict(live_counts)
+                snap["files_rejected_policy"] = snap["files_skipped"]
+                snap["files_remaining"] = max(0, total_blobs_to_process - processed_so_far)
+                return snap
+
+            def _maybe_emit_retry_checkpoint() -> None:
+                nonlocal last_retry_checkpoint
+                now_mono = time.monotonic()
+                if now_mono - last_retry_checkpoint < 0.4:
+                    return
+                last_retry_checkpoint = now_mono
+                _checkpoint(
+                    "retrying",
+                    processed_so_far,
+                    total_blobs_to_process,
+                    live_summary=_snapshot_live_summary(),
+                )
+
             async def _fetch_and_redact_one(
                 entry: GitHubTreeEntry,
                 decision: EligibilityDecision,
@@ -778,7 +996,18 @@ class GitHubRepositorySyncService:
                 path = decision.normalized_path
                 assert path is not None
                 est_bytes = entry.size or 0
-                reservation = await budget.reserve_or_wait(est_bytes)
+                effective_max_bytes = (
+                    decision.max_bytes
+                    if decision.max_bytes is not None
+                    else (
+                        self.settings.github_sync_max_binary_bytes
+                        if decision.is_binary
+                        else self.settings.github_sync_max_file_bytes
+                    )
+                )
+                reservation = await budget.reserve_or_wait(
+                    est_bytes, is_binary=decision.is_binary
+                )
                 if reservation is None:
                     budget_hit = True
                     return StagedFileRecord(
@@ -787,7 +1016,7 @@ class GitHubRepositorySyncService:
                         blob_sha=entry.sha,
                         size_bytes=est_bytes,
                         sanitized_size_bytes=None,
-                        is_binary=False,
+                        is_binary=decision.is_binary,
                         is_symlink=False,
                         is_submodule=False,
                         encoding=None,
@@ -810,7 +1039,7 @@ class GitHubRepositorySyncService:
                                     access_token=token,
                                     full_name=remote_repo.full_name,
                                     blob_sha=entry.sha,
-                                    max_file_bytes=self.settings.github_sync_max_file_bytes,
+                                    max_file_bytes=effective_max_bytes,
                                 ),
                             )
                         except GitHubBlobTooLargeError:
@@ -820,7 +1049,7 @@ class GitHubRepositorySyncService:
                                 blob_sha=entry.sha,
                                 size_bytes=est_bytes,
                                 sanitized_size_bytes=None,
-                                is_binary=False,
+                                is_binary=decision.is_binary,
                                 is_symlink=False,
                                 is_submodule=False,
                                 encoding=None,
@@ -839,20 +1068,44 @@ class GitHubRepositorySyncService:
                                 blob_sha=entry.sha,
                                 size_bytes=est_bytes,
                                 sanitized_size_bytes=None,
-                                is_binary=False,
+                                is_binary=decision.is_binary,
                                 is_symlink=False,
                                 is_submodule=False,
                                 encoding=None,
-                                retrieval_status="skipped",
+                                retrieval_status="failed",
                                 redaction_status="not_applicable",
-                                skip_reason="blob_unavailable",
+                                skip_reason=None,
                                 sanitized_storage_key=None,
                                 sanitized_sha256=None,
                                 redactions_count=0,
                                 redaction_findings=[],
+                                error_code="BLOB_UNAVAILABLE",
+                                error_message="Git blob could not be retrieved from pinned repository tree.",
                             )
 
                         actual_raw_len = len(blob.content_bytes)
+                        if blob.sha and entry.sha and blob.sha != entry.sha:
+                            return StagedFileRecord(
+                                path=path,
+                                git_mode=entry.mode,
+                                blob_sha=entry.sha,
+                                size_bytes=actual_raw_len,
+                                sanitized_size_bytes=None,
+                                is_binary=decision.is_binary,
+                                is_symlink=False,
+                                is_submodule=False,
+                                encoding=None,
+                                retrieval_status="failed",
+                                redaction_status="not_applicable",
+                                skip_reason=None,
+                                sanitized_storage_key=None,
+                                sanitized_sha256=None,
+                                redactions_count=0,
+                                redaction_findings=[],
+                                error_code="BINARY_INTEGRITY_MISMATCH",
+                                error_message="Retrieved Git blob SHA did not match pinned tree entry.",
+                            )
+
                         if not await reservation.adjust_actual(actual_raw_len):
                             budget_hit = True
                             return StagedFileRecord(
@@ -861,7 +1114,7 @@ class GitHubRepositorySyncService:
                                 blob_sha=entry.sha,
                                 size_bytes=actual_raw_len,
                                 sanitized_size_bytes=None,
-                                is_binary=False,
+                                is_binary=decision.is_binary,
                                 is_symlink=False,
                                 is_submodule=False,
                                 encoding=None,
@@ -874,55 +1127,230 @@ class GitHubRepositorySyncService:
                                 redaction_findings=[],
                             )
 
-                        decoded = strict_decode_text_bytes(blob.content_bytes)
-                        if not decoded.ok or decoded.text is None:
+                        async def _save_with_retry(target_key: str, data: bytes) -> str:
+                            max_storage_retries = 2
+                            attempt = 0
+                            while True:
+                                try:
+                                    return await asyncio.to_thread(
+                                        self.storage.save_bytes_atomic,
+                                        target_key,
+                                        data,
+                                    )
+                                except StorageError as exc:
+                                    if _is_non_retryable_storage_error(exc) or attempt >= max_storage_retries:
+                                        raise
+                                    attempt += 1
+                                    live_counts["files_retrying"] += 1
+                                    _maybe_emit_retry_checkpoint()
+                                    try:
+                                        await asyncio.sleep(
+                                            (0.2 * (2 ** (attempt - 1))) + random.uniform(0.05, 0.25)
+                                        )
+                                    finally:
+                                        live_counts["files_retrying"] = max(
+                                            0, live_counts["files_retrying"] - 1
+                                        )
+
+                        # Binary assets bypass text decoding, secret redaction, and dependency/text preview
+                        if decision.is_binary:
+                            if _BINARY_PLAINTEXT_KEY_RE.search(blob.content_bytes[:65_536]):
+                                return StagedFileRecord(
+                                    path=path,
+                                    git_mode=entry.mode,
+                                    blob_sha=entry.sha,
+                                    size_bytes=actual_raw_len,
+                                    sanitized_size_bytes=None,
+                                    is_binary=True,
+                                    is_symlink=False,
+                                    is_submodule=False,
+                                    encoding=None,
+                                    retrieval_status="failed",
+                                    redaction_status="quarantined",
+                                    skip_reason=None,
+                                    sanitized_storage_key=None,
+                                    sanitized_sha256=None,
+                                    redactions_count=0,
+                                    redaction_findings=[],
+                                    error_code="SECRET_REDACTION_FAILED",
+                                    error_message="Binary asset header contained exposed private key material and was quarantined.",
+                                )
+
+                            if actual_raw_len == 0:
+                                await reservation.commit()
+                                return StagedFileRecord(
+                                    path=path,
+                                    git_mode=entry.mode,
+                                    blob_sha=entry.sha,
+                                    size_bytes=0,
+                                    sanitized_size_bytes=0,
+                                    is_binary=True,
+                                    is_symlink=False,
+                                    is_submodule=False,
+                                    encoding=None,
+                                    retrieval_status="retrieved",
+                                    redaction_status="not_applicable",
+                                    skip_reason=None,
+                                    sanitized_storage_key=None,
+                                    sanitized_sha256=hashlib.sha256(b"").hexdigest(),
+                                    redactions_count=0,
+                                    redaction_findings=[],
+                                )
+
+                            binary_sha = hashlib.sha256(blob.content_bytes).hexdigest()
+                            binary_key = (
+                                f"github_binary_assets/{owner_id}/{repo_id}/"
+                                f"{entry.sha}_{binary_sha[:16]}.bin"
+                            )
+                            try:
+                                stored_binary_key = await _save_with_retry(
+                                    binary_key, blob.content_bytes
+                                )
+                            except StorageError:
+                                return StagedFileRecord(
+                                    path=path,
+                                    git_mode=entry.mode,
+                                    blob_sha=entry.sha,
+                                    size_bytes=actual_raw_len,
+                                    sanitized_size_bytes=None,
+                                    is_binary=True,
+                                    is_symlink=False,
+                                    is_submodule=False,
+                                    encoding=None,
+                                    retrieval_status="failed",
+                                    redaction_status="not_applicable",
+                                    skip_reason=None,
+                                    sanitized_storage_key=None,
+                                    sanitized_sha256=None,
+                                    redactions_count=0,
+                                    redaction_findings=[],
+                                    error_code="SANITIZED_STORAGE_WRITE_FAILED",
+                                    error_message="Failed to persist repository binary asset.",
+                                )
+
+                            if not self.storage.verify_sha256(stored_binary_key, binary_sha):
+                                return StagedFileRecord(
+                                    path=path,
+                                    git_mode=entry.mode,
+                                    blob_sha=entry.sha,
+                                    size_bytes=actual_raw_len,
+                                    sanitized_size_bytes=None,
+                                    is_binary=True,
+                                    is_symlink=False,
+                                    is_submodule=False,
+                                    encoding=None,
+                                    retrieval_status="failed",
+                                    redaction_status="not_applicable",
+                                    skip_reason=None,
+                                    sanitized_storage_key=None,
+                                    sanitized_sha256=None,
+                                    redactions_count=0,
+                                    redaction_findings=[],
+                                    error_code="BINARY_INTEGRITY_MISMATCH",
+                                    error_message="Stored binary asset failed post-write SHA-256 verification.",
+                                )
+
+                            await reservation.commit()
                             return StagedFileRecord(
                                 path=path,
                                 git_mode=entry.mode,
                                 blob_sha=entry.sha,
                                 size_bytes=actual_raw_len,
-                                sanitized_size_bytes=None,
-                                is_binary=decoded.is_binary,
+                                sanitized_size_bytes=actual_raw_len,
+                                is_binary=True,
                                 is_symlink=False,
                                 is_submodule=False,
                                 encoding=None,
-                                retrieval_status="skipped",
+                                retrieval_status="retrieved",
                                 redaction_status="not_applicable",
-                                skip_reason=decoded.skip_reason,
-                                sanitized_storage_key=None,
-                                sanitized_sha256=None,
+                                skip_reason=None,
+                                sanitized_storage_key=stored_binary_key,
+                                sanitized_sha256=binary_sha,
                                 redactions_count=0,
                                 redaction_findings=[],
                             )
 
-                        # Fail closed if isolated secret scanner fails, times out, or leaks verification
-                        try:
-                            scan_outcome = await asyncio.to_thread(
-                                self._get_scanner().scan_and_verify,
-                                decoded.text,
-                            )
-                        except GitHubSecretRedactionError:
+                        decoded = strict_decode_text_bytes(blob.content_bytes)
+                        if not decoded.ok or decoded.text is None:
+                            is_disguised_bin = bool(decoded.is_binary)
                             return StagedFileRecord(
                                 path=path,
                                 git_mode=entry.mode,
                                 blob_sha=entry.sha,
                                 size_bytes=actual_raw_len,
                                 sanitized_size_bytes=None,
-                                is_binary=False,
+                                is_binary=is_disguised_bin,
                                 is_symlink=False,
                                 is_submodule=False,
-                                encoding=decoded.encoding,
+                                encoding=None,
                                 retrieval_status="failed",
-                                redaction_status="quarantined",
+                                redaction_status="not_applicable",
                                 skip_reason=None,
                                 sanitized_storage_key=None,
                                 sanitized_sha256=None,
                                 redactions_count=0,
                                 redaction_findings=[],
-                                error_code="SECRET_REDACTION_FAILED",
-                                error_message="Source file could not be verified secret-free and was quarantined.",
+                                error_code=(
+                                    "BINARY_IN_TEXT_FILE"
+                                    if is_disguised_bin
+                                    else "UNSUPPORTED_ENCODING"
+                                ),
+                                error_message=(
+                                    "Text source path contained raw binary or NUL bytes."
+                                    if is_disguised_bin
+                                    else "Source file uses an unsupported or corrupt text encoding."
+                                ),
                             )
 
+                        # Retry transient scanner child-process failures; fail closed immediately on leak verification
+                        scan_outcome = None
+                        max_scanner_retries = 2
+                        scan_attempt = 0
+                        while True:
+                            try:
+                                scan_outcome = await asyncio.to_thread(
+                                    self._get_scanner().scan_and_verify,
+                                    decoded.text,
+                                )
+                                break
+                            except GitHubSecretRedactionError as exc:
+                                if (
+                                    _is_non_retryable_scanner_error(exc)
+                                    or scan_attempt >= max_scanner_retries
+                                ):
+                                    return StagedFileRecord(
+                                        path=path,
+                                        git_mode=entry.mode,
+                                        blob_sha=entry.sha,
+                                        size_bytes=actual_raw_len,
+                                        sanitized_size_bytes=None,
+                                        is_binary=False,
+                                        is_symlink=False,
+                                        is_submodule=False,
+                                        encoding=decoded.encoding,
+                                        retrieval_status="failed",
+                                        redaction_status="quarantined",
+                                        skip_reason=None,
+                                        sanitized_storage_key=None,
+                                        sanitized_sha256=None,
+                                        redactions_count=0,
+                                        redaction_findings=[],
+                                        error_code="SECRET_REDACTION_FAILED",
+                                        error_message="Source file could not be verified secret-free and was quarantined.",
+                                    )
+                                scan_attempt += 1
+                                live_counts["files_retrying"] += 1
+                                _maybe_emit_retry_checkpoint()
+                                try:
+                                    await asyncio.sleep(
+                                        (0.25 * (2 ** (scan_attempt - 1))) + random.uniform(0.05, 0.25)
+                                    )
+                                finally:
+                                    live_counts["files_retrying"] = max(
+                                        0, live_counts["files_retrying"] - 1
+                                    )
+
+                        assert scan_outcome is not None
                         sanitized_bytes = scan_outcome.sanitized_text.encode("utf-8")
                         if not sanitized_bytes:
                             await reservation.commit()
@@ -951,11 +1379,7 @@ class GitHubRepositorySyncService:
                             f"{entry.sha}_{sanitized_sha[:16]}.txt"
                         )
                         try:
-                            stored_key = await asyncio.to_thread(
-                                self.storage.save_bytes_atomic,
-                                target_key,
-                                sanitized_bytes,
-                            )
+                            stored_key = await _save_with_retry(target_key, sanitized_bytes)
                         except StorageError:
                             return StagedFileRecord(
                                 path=path,
@@ -1000,9 +1424,12 @@ class GitHubRepositorySyncService:
                 finally:
                     await reservation.release()
 
-            total_blobs_to_process = len(to_process) + reused_staged_count + len(carried_over_records)
-            processed_so_far = reused_staged_count + len(carried_over_records)
-            _checkpoint("retrieving_and_redacting", processed_so_far, total_blobs_to_process)
+            _checkpoint(
+                "retrieving",
+                processed_so_far,
+                total_blobs_to_process,
+                live_summary=_snapshot_live_summary(),
+            )
 
             for batch_start in range(0, len(to_process), _BATCH_COMMIT_SIZE):
                 batch = to_process[batch_start : batch_start + _BATCH_COMMIT_SIZE]
@@ -1018,8 +1445,35 @@ class GitHubRepositorySyncService:
                         commit_sha=target_commit_sha,
                         records=list(batch_results),
                     )
+                for res_rec in batch_results:
+                    if res_rec.retrieval_status == "retrieved":
+                        live_counts["files_retrieved"] += 1
+                        if res_rec.is_binary:
+                            live_counts["binary_assets_processed"] += 1
+                        elif res_rec.redaction_status == "clean":
+                            live_counts["files_clean"] += 1
+                        elif res_rec.redaction_status == "redacted":
+                            live_counts["files_redacted"] += 1
+                    elif res_rec.retrieval_status == "skipped":
+                        live_counts["files_skipped"] += 1
+                    elif res_rec.retrieval_status == "failed":
+                        live_counts["files_failed"] += 1
+                        if res_rec.redaction_status == "quarantined":
+                            live_counts["files_quarantined"] += 1
                 processed_so_far += len(batch)
-                _checkpoint("retrieving_and_redacting", processed_so_far, total_blobs_to_process)
+                _checkpoint(
+                    "scanning_and_redacting",
+                    processed_so_far,
+                    total_blobs_to_process,
+                    live_summary=_snapshot_live_summary(),
+                )
+
+            _checkpoint(
+                "verifying",
+                processed_so_far,
+                total_blobs_to_process,
+                live_summary=_snapshot_live_summary(),
+            )
 
             # Aggregate exact counts from committed staging snapshot before Tx 4 activation
             with session_factory() as db:
@@ -1031,6 +1485,25 @@ class GitHubRepositorySyncService:
                     ).all()
                 )
                 files_retrieved = sum(1 for f in staged_all if f.retrieval_status == "retrieved")
+                files_clean = sum(
+                    1
+                    for f in staged_all
+                    if f.retrieval_status == "retrieved"
+                    and not f.is_binary
+                    and f.redaction_status == "clean"
+                )
+                files_redacted = sum(
+                    1
+                    for f in staged_all
+                    if f.retrieval_status == "retrieved"
+                    and not f.is_binary
+                    and f.redaction_status == "redacted"
+                )
+                binary_assets_processed = sum(
+                    1
+                    for f in staged_all
+                    if f.retrieval_status == "retrieved" and f.is_binary
+                )
                 files_skipped = sum(1 for f in staged_all if f.retrieval_status == "skipped")
                 files_failed = sum(1 for f in staged_all if f.retrieval_status == "failed")
                 files_quarantined = sum(1 for f in staged_all if f.redaction_status == "quarantined")
@@ -1040,11 +1513,47 @@ class GitHubRepositorySyncService:
                     for f in staged_all
                     if f.retrieval_status == "retrieved"
                 )
+                skip_reason_counts = dict(
+                    sorted(
+                        Counter(
+                            f.skip_reason or "unknown"
+                            for f in staged_all
+                            if f.retrieval_status == "skipped"
+                        ).items()
+                    )
+                )
+                failure_reason_counts = dict(
+                    sorted(
+                        Counter(
+                            f.error_code or "UNKNOWN_FAILURE"
+                            for f in staged_all
+                            if f.retrieval_status == "failed"
+                        ).items()
+                    )
+                )
+                quarantine_reason_counts = dict(
+                    sorted(
+                        Counter(
+                            f.error_code or "SECRET_REDACTION_FAILED"
+                            for f in staged_all
+                            if f.redaction_status == "quarantined"
+                        ).items()
+                    )
+                )
 
             all_partial_reasons = list(partial_reasons)
-            if budget_hit:
+            if invalid_paths_count > 0 and "INVALID_GIT_PATH" not in all_partial_reasons:
+                all_partial_reasons.append("INVALID_GIT_PATH")
+            if (
+                failure_reason_counts.get("UNSUPPORTED_ENCODING", 0) > 0
+                and "UNSUPPORTED_ENCODING" not in all_partial_reasons
+            ):
+                all_partial_reasons.append("UNSUPPORTED_ENCODING")
+            if budget_hit and "RETRIEVAL_BUDGET_REACHED" not in all_partial_reasons:
                 all_partial_reasons.append("RETRIEVAL_BUDGET_REACHED")
-            if files_quarantined > 0 or files_failed > 0:
+            if (files_quarantined > 0 or files_failed > 0) and (
+                "FILES_QUARANTINED_OR_FAILED" not in all_partial_reasons
+            ):
                 all_partial_reasons.append("FILES_QUARANTINED_OR_FAILED")
             is_partial = bool(tree_partial or all_partial_reasons)
 
@@ -1053,13 +1562,30 @@ class GitHubRepositorySyncService:
                     "stage": "source_retrieval",
                     "source_retrieved": True,
                     "is_partial": is_partial,
+                    "partial_reasons": all_partial_reasons,
                     "files_retrieved": files_retrieved,
+                    "files_clean": files_clean,
+                    "files_redacted": files_redacted,
+                    "binary_assets_processed": binary_assets_processed,
                     "files_skipped": files_skipped,
+                    "files_rejected_policy": files_skipped,
                     "files_failed": files_failed,
                     "files_quarantined": files_quarantined,
+                    "files_retrying": 0,
+                    "files_remaining": 0,
                     "secrets_redacted_total": secrets_redacted_total,
                     "sanitized_bytes_persisted": sanitized_bytes_persisted,
+                    "invalid_paths_rejected": invalid_paths_count,
+                    "skip_reason_counts": skip_reason_counts,
+                    "failure_reason_counts": failure_reason_counts,
+                    "quarantine_reason_counts": quarantine_reason_counts,
                 }
+            )
+            _checkpoint(
+                "finalizing",
+                processed_so_far,
+                total_blobs_to_process,
+                live_summary=summary,
             )
             discovery = TreeDiscoveryResult(
                 branch=target_branch,
@@ -1095,7 +1621,7 @@ class GitHubRepositorySyncService:
                     staging_sync_id=staging_sync_id,
                     keep_job_active=(job_scope == "full_pipeline"),
                 )
-            if job_scope == "full_pipeline":
+            if job_scope == "full_pipeline" and finalized.status == "processing":
                 activated_pipeline_sync_id = staging_sync_id
             else:
                 return finalized
@@ -1245,7 +1771,7 @@ class GitHubRepositorySyncService:
 
             subtree_sha, prefix = queue.popleft()
             requests_used += 1
-            checkpoint("walking_tree_bfs", requests_used, max_requests)
+            checkpoint("discovering", requests_used, max_requests)
 
             subtree = await self.github_service.run_with_token_session_factory(
                 session_factory,

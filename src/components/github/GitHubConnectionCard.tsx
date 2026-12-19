@@ -2,8 +2,6 @@
 
 import React, { useMemo, useState } from "react";
 import {
-  AlertCircle,
-  CheckCircle2,
   ExternalLink,
   GitBranch,
   KeyRound,
@@ -13,6 +11,8 @@ import {
   ShieldCheck,
   Unplug,
 } from "lucide-react";
+import { CosmicBackdrop } from "@/components/brand/CosmicBackdrop";
+import { StatusPill } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -79,11 +79,12 @@ export function GitHubConnectionCard({
       : null;
 
   return (
-    <Card className="p-5">
-      <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+    <Card variant="glass" className="relative overflow-hidden p-5">
+      <CosmicBackdrop variant="planetary-horizon" placement="corner" withFlares={false} />
+      <div className="relative z-10 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
         {/* Identity & Security Status */}
         <div className="flex items-start gap-3.5 min-w-0">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)]">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-[var(--cosmic-rim-border)] bg-[var(--bg-surface)] text-[var(--text-strong)]">
             {safeAvatarUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
@@ -108,23 +109,15 @@ export function GitHubConnectionCard({
               </h2>
 
               {isConnected ? (
-                <span className="inline-flex items-center gap-1 rounded-md border border-[#10B981]/30 bg-[#10B981]/10 px-2 py-0.5 text-[11px] font-medium text-[#10B981]">
-                  <CheckCircle2 className="h-3 w-3" />
-                  Connected
-                </span>
+                <StatusPill dot tone="success" label="Connected" />
               ) : reconnectRequired ? (
-                <span className="inline-flex items-center gap-1 rounded-md border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-2 py-0.5 text-[11px] font-medium text-[#F59E0B]">
-                  <AlertCircle className="h-3 w-3" />
-                  Reconnect Required
-                </span>
+                <StatusPill dot tone="warning" label="Reconnect Required" />
               ) : (
-                <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
-                  Disconnected
-                </span>
+                <StatusPill dot tone="neutral" label="Disconnected" />
               )}
 
               {isConnected && (
-                <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border-divider)] bg-[var(--bg-recessed)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                <span className="inline-flex items-center gap-1 rounded-md border border-[var(--cosmic-rim-border)] bg-[var(--bg-recessed)]/80 px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
                   <ShieldCheck className="h-3 w-3" />
                   GitHub App
                 </span>

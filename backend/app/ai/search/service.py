@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+import time
 import uuid
+from functools import lru_cache
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -24,13 +27,14 @@ from app.ai.vector_store import (
     VectorSearchHit,
     build_qdrant_vector_store,
 )
-from app.core.config import Settings, get_settings
+from app.core.config import Settings, get_env_file_signature, get_settings
 from app.models.document import Document
 from app.models.ingestion import DocumentChunk
 from app.models.user import User
 from app.services import document_service
 from app.services.project_service import get_project_for_user
 
+logger = logging.getLogger("raiha.ai.search")
 _MAX_OVERFETCH_PAGES = 3
 
 
@@ -181,12 +185,14 @@ class SemanticSearchService:
     ) -> SemanticSearchResponse:
         """Embed query, run user-scoped Qdrant search with bounded over-fetch, and hydrate PG."""
         # Validate configuration early before issuing external provider calls
+        t_total0 = time.perf_counter()
         self.embedding_service._validate_configuration()
         self._validate_optional_filters(db, request=request, user=user)
 
         active_model = self.embedding_service.model_id
         active_dims = self.embedding_service.dimensions
 
+        t_emb0 = time.perf_counter()
         emb_result = await self.embedding_service.embed_texts(
             [request.query],
             task_type=EmbeddingTaskType.RETRIEVAL_QUERY,
@@ -194,6 +200,7 @@ class SemanticSearchService:
             user_id=user.id,
             request_id=request_id,
         )
+        embed_ms = (time.perf_counter() - t_emb0) * 1000.0
         query_vector = emb_result.vectors[0]
 
         collection_name = self.vector_store.collection_name_for(
@@ -202,9 +209,12 @@ class SemanticSearchService:
         fetch_size = min(max(request.limit * 3, 15), 60)
         collected: list[SemanticSearchHit] = []
         seen_chunk_ids: set[uuid.UUID] = set()
+        qdrant_ms = 0.0
+        hydrate_ms = 0.0
 
         for page_idx in range(self.max_overfetch_pages):
             offset = page_idx * fetch_size
+            t_q0 = time.perf_counter()
             candidates = self.vector_store.search_filtered(
                 collection_name,
                 query_vector=query_vector,
@@ -216,9 +226,11 @@ class SemanticSearchService:
                 offset=offset,
                 score_threshold=request.score_threshold,
             )
+            qdrant_ms += (time.perf_counter() - t_q0) * 1000.0
             if not candidates:
                 break
 
+            t_h0 = time.perf_counter()
             valid_hits = self._hydrate_and_filter_candidates(
                 db,
                 candidates=candidates,
@@ -228,6 +240,7 @@ class SemanticSearchService:
                 active_dims=active_dims,
                 seen_chunk_ids=seen_chunk_ids,
             )
+            hydrate_ms += (time.perf_counter() - t_h0) * 1000.0
             for hit in valid_hits:
                 collected.append(hit)
                 if len(collected) >= request.limit:
@@ -236,6 +249,15 @@ class SemanticSearchService:
             if len(collected) >= request.limit or len(candidates) < fetch_size:
                 break
 
+        logger.info(
+            "semantic_search request_id=%s embed_ms=%.1f qdrant_ms=%.1f pg_hydrate_ms=%.1f total_ms=%.1f hits=%d",
+            request_id,
+            embed_ms,
+            qdrant_ms,
+            hydrate_ms,
+            (time.perf_counter() - t_total0) * 1000.0,
+            min(len(collected), request.limit),
+        )
         return SemanticSearchResponse(
             results=collected[: request.limit],
             total=len(collected[: request.limit]),
@@ -245,8 +267,17 @@ class SemanticSearchService:
         )
 
 
+@lru_cache(maxsize=2)
+def _get_cached_semantic_search_service(
+    _env_signature: tuple[int, int] | None,
+) -> SemanticSearchService:
+    return SemanticSearchService(settings=get_settings())
+
+
 def build_semantic_search_service(
     settings: Settings | None = None,
 ) -> SemanticSearchService:
-    """Construct SemanticSearchService from runtime application settings."""
-    return SemanticSearchService(settings=settings or get_settings())
+    """Construct or return cached SemanticSearchService from runtime application settings."""
+    if settings is None:
+        return _get_cached_semantic_search_service(get_env_file_signature())
+    return SemanticSearchService(settings=settings)

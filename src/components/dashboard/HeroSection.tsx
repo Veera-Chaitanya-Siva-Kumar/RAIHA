@@ -1,85 +1,138 @@
 "use client";
 
-import React from "react";
+import React, { useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Upload } from "lucide-react";
-import { PlanetaryHeroVisual } from "@/components/brand/PlanetaryHeroVisual";
+import {
+  ArrowRight,
+  BarChart2,
+  Calendar,
+  MessageSquareText,
+  Plus,
+  RefreshCw,
+  Upload,
+} from "lucide-react";
+import { CosmicPageHero } from "@/components/brand/CosmicPageHero";
 import { RaihaWordmark } from "@/components/brand/RaihaWordmark";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
+import { GitHubMarkIcon } from "@/components/ui/GitHubMarkIcon";
 import { useApp } from "@/context/AppContext";
+import { useAuth } from "@/context/AuthContext";
+import { formatCurrentHeaderDate } from "@/utils/format";
+
+const emptySubscribe = () => () => {};
 
 interface HeroSectionProps {
   onOpenUpload: () => void;
+  onRefreshDashboard: () => void;
+  isRefreshing: boolean;
 }
 
-const ACTION_PROMPTS: Record<
-  "Analyze" | "Search" | "Generate" | "Collaborate",
-  string
-> = {
-  Analyze:
-    "Analyze our indexed project specifications and summarize architectural risks.",
-  Search:
-    "Search the knowledge base for Qdrant vector schema and RAG pipeline details.",
-  Generate:
-    "Generate an executive summary report of our current RAIHA platform capabilities.",
-  Collaborate:
-    "Draft a sprint alignment update for Veera Chaitanya and the engineering team.",
-};
-
-export function HeroSection({ onOpenUpload }: HeroSectionProps) {
+export function HeroSection({
+  onOpenUpload,
+  onRefreshDashboard,
+  isRefreshing,
+}: HeroSectionProps) {
   const router = useRouter();
-  const { createConversation } = useApp();
+  const { user } = useAuth();
+  const { setIsNewTaskModalOpen } = useApp();
 
-  function handleFloatingAction(
-    action: "Analyze" | "Search" | "Generate" | "Collaborate"
-  ) {
-    createConversation(ACTION_PROMPTS[action]);
-    router.push("/ai-chat");
-  }
+  const isClient = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+  const dateLabel = isClient ? formatCurrentHeaderDate(new Date()) : "";
 
   return (
-    <Card
-      className="relative overflow-hidden p-6 sm:p-7"
-      style={{
-        backgroundImage:
-          "linear-gradient(to bottom right, var(--hero-from), var(--hero-via), var(--hero-to))",
-      }}
-    >
-      <div className="grid grid-cols-1 items-center gap-6 md:grid-cols-12">
-        {/* Left copy + CTAs */}
-        <div className="md:col-span-6 z-10">
-          <RaihaWordmark size="lg" />
-          <p className="mt-2 text-sm font-normal tracking-wide text-[var(--text-secondary)]">
-            The Arcane Intelligence Core
-          </p>
+    <CosmicPageHero
+      title="The Arcane Intelligence Core"
+      description={`Welcome back, ${
+        user?.full_name ?? "Operator"
+      }. Orchestrate grounded document intelligence, autonomous AI agents, repository analysis, and executive reports from a unified command layer.`}
+      artwork="planetary-horizon"
+      eyebrow={
+        <>
+          <RaihaWordmark size="sm" />
+          <span className="text-[var(--border-hover)]">•</span>
+          <span>Enterprise AI Operating System</span>
+          {dateLabel ? (
+            <>
+              <span className="hidden sm:inline text-[var(--border-hover)]">•</span>
+              <span className="hidden sm:inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
+                <Calendar className="h-3 w-3" />
+                {dateLabel}
+              </span>
+            </>
+          ) : null}
+        </>
+      }
+      actions={
+        <>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={onRefreshDashboard}
+            disabled={isRefreshing}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            onClick={() => setIsNewTaskModalOpen(true)}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New Project
+          </Button>
+        </>
+      }
+      footer={
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            onClick={() => router.push("/ai-chat")}
+          >
+            <MessageSquareText className="h-3.5 w-3.5" />
+            <span>Ask RAIHA</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Button>
 
-          <p className="mt-5 max-w-[330px] text-[14px] leading-relaxed text-[var(--text-body)]">
-            Your AI-powered operating system for enterprise knowledge and automation.
-          </p>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={onOpenUpload}
+          >
+            <Upload className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+            <span>Upload Document</span>
+          </Button>
 
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            <Button
-              variant="primary"
-              size="lg"
-              onClick={() => router.push("/ai-chat")}
-            >
-              <span>Start Chatting</span>
-              <ArrowRight className="h-4 w-4" />
-            </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => router.push("/github-analysis")}
+          >
+            <GitHubMarkIcon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+            <span>Analyze Repository</span>
+          </Button>
 
-            <Button variant="secondary" size="lg" onClick={onOpenUpload}>
-              <Upload className="h-4 w-4 text-[var(--text-secondary)]" />
-              <span>Upload Document</span>
-            </Button>
-          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => router.push("/reports")}
+          >
+            <BarChart2 className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+            <span>Generate Report</span>
+          </Button>
         </div>
-
-        {/* Right monochrome planetary visual */}
-        <div className="md:col-span-6">
-          <PlanetaryHeroVisual onActionSelect={handleFloatingAction} />
-        </div>
-      </div>
-    </Card>
+      }
+    />
   );
 }

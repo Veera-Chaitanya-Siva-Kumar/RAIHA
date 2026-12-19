@@ -477,7 +477,43 @@ class RepositoryClassificationEngine:
                 None,
             )
 
-        # 3. Retrieved sanitized file: verify SHA-256 strictly BEFORE any read
+        # 3. Retrieved verified binary assets: verify SHA-256 ONLY, never decode as UTF-8
+        if f.is_binary:
+            sanitized_bytes_len = max(0, int(f.sanitized_size_bytes or 0))
+            if (
+                not f.sanitized_storage_key
+                or not f.sanitized_sha256
+                or not storage.verify_sha256(f.sanitized_storage_key, f.sanitized_sha256)
+            ):
+                logger.warning(
+                    "Skipping unreadable/unverified binary asset file_id=%s during classification.",
+                    f.file_id,
+                )
+                return self._unclassified_corrupt_result(f)
+            return (
+                FileClassificationResult(
+                    file_id=f.file_id,
+                    path=f.path,
+                    classification_status="classified",
+                    primary_language=None,
+                    file_category="binary_or_asset",
+                    is_test=False,
+                    is_config=False,
+                    is_infrastructure=False,
+                    is_documentation=False,
+                    is_build=False,
+                    is_manifest=False,
+                    is_generated=False,
+                    detection_method="metadata_only",
+                    confidence="high",
+                    classifier_version=self.classifier_version,
+                    sanitized_size_bytes=sanitized_bytes_len,
+                ),
+                [],
+                None,
+            )
+
+        # 4. Retrieved sanitized text file: verify SHA-256 strictly BEFORE any read
         is_empty_retrieved = (
             f.sanitized_storage_key is None
             and f.sanitized_size_bytes == 0

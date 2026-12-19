@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -16,20 +17,26 @@ from app.core.config import get_settings
 from app.github.cleanup import GitHubBlobCleanupManager
 from app.github.client import GitHubRemoteRepoRecord, redact_github_secrets
 from app.github.exceptions import (
+    GitHubAlreadyAnalyzedDependenciesError,
     GitHubAlreadyClassifiedError,
+    GitHubAlreadyScannedVulnerabilitiesError,
     GitHubClassificationRequiresSourcesError,
+    GitHubDependencyAnalysisRequiresSourcesError,
     GitHubDuplicateSyncJobError,
     GitHubNotConnectedError,
     GitHubReconnectRequiredError,
     GitHubRepositoryNotAccessibleError,
     GitHubSyncNotCancellableError,
+    GitHubVulnerabilityScanRequiresDependenciesError,
 )
 from app.models.github import (
     GitHubConnection,
     GitHubRepository,
     GitHubRepositoryClassificationRun,
+    GitHubRepositoryDependencyRun,
     GitHubRepositoryFile,
     GitHubRepositorySync,
+    GitHubRepositoryVulnerabilityScan,
     GitHubSyncJob,
 )
 
@@ -130,13 +137,18 @@ class GitHubSyncJobManager:
     @staticmethod
     def _restored_idle_repo_status(repo: GitHubRepository) -> str:
         if repo.active_sync_id is not None or repo.last_synced_commit_sha or repo.sync_summary:
-            if repo.sync_summary.get("is_partial"):
-                return "partially_completed"
             if repo.intelligence_level in ("sources_redacted", "classified"):
                 return "sources_retrieved"
             if repo.intelligence_level == "tree_only" or repo.last_synced_commit_sha:
                 return "tree_discovered"
         return "not_synced"
+
+    @staticmethod
+    def _restore_active_sync_summary_if_present(db: Session, repo: GitHubRepository) -> None:
+        if repo.active_sync_id is not None:
+            active_sync = db.get(GitHubRepositorySync, repo.active_sync_id)
+            if active_sync is not None and isinstance(active_sync.sync_summary, dict):
+                repo.sync_summary = dict(active_sync.sync_summary)
 
     def _cleanup_abandoned_staging_for_job(
         self,
@@ -252,6 +264,14 @@ class GitHubSyncJobManager:
                 force=(sync_mode == "force_full"),
                 max_attempts=max_attempts,
             )
+        if job_scope == "dependency_analysis":
+            return self.enqueue_dependency_analysis_job(
+                db,
+                repository=repository,
+                owner_id=owner_id,
+                force=(sync_mode == "force_full"),
+                max_attempts=max_attempts,
+            )
 
         if not repository.is_accessible:
             raise GitHubRepositoryNotAccessibleError()
@@ -359,6 +379,171 @@ class GitHubSyncJobManager:
             raise
         return job
 
+    def enqueue_dependency_analysis_job(
+        self,
+        db: Session,
+        *,
+        repository: GitHubRepository,
+        owner_id: uuid.UUID,
+        force: bool = False,
+        max_attempts: int | None = None,
+    ) -> GitHubSyncJob:
+        existing = self.get_active_job_for_repository(db, repository.id)
+        if existing is not None:
+            raise GitHubDuplicateSyncJobError()
+
+        if repository.active_sync_id is None:
+            raise GitHubDependencyAnalysisRequiresSourcesError()
+        active_sync = db.get(GitHubRepositorySync, repository.active_sync_id)
+        if (
+            active_sync is None
+            or active_sync.repository_id != repository.id
+            or active_sync.owner_id != owner_id
+            or active_sync.sync_scope == "tree_discovery"
+        ):
+            raise GitHubDependencyAnalysisRequiresSourcesError()
+
+        settings = get_settings()
+        if not force:
+            completed_active = db.scalar(
+                select(GitHubRepositoryDependencyRun).where(
+                    GitHubRepositoryDependencyRun.sync_id == active_sync.id,
+                    GitHubRepositoryDependencyRun.repository_id == repository.id,
+                    GitHubRepositoryDependencyRun.owner_id == owner_id,
+                    GitHubRepositoryDependencyRun.is_active.is_(True),
+                    GitHubRepositoryDependencyRun.status == "completed",
+                    GitHubRepositoryDependencyRun.analyzer_version
+                    == settings.github_dep_analyzer_version,
+                )
+            )
+            if completed_active is not None:
+                raise GitHubAlreadyAnalyzedDependenciesError()
+
+        job = GitHubSyncJob(
+            repository_id=repository.id,
+            owner_id=owner_id,
+            job_scope="dependency_analysis",
+            sync_mode="force_full" if force else "auto",
+            status="queued",
+            progress_phase="queued",
+            attempt_count=0,
+            max_attempts=max_attempts or settings.github_sync_job_max_attempts,
+        )
+        repository.sync_status = "queued"
+        repository.last_sync_error_code = None
+        db.add(job)
+
+        try:
+            db.commit()
+            db.refresh(job)
+        except IntegrityError as exc:
+            db.rollback()
+            if self.get_active_job_for_repository(db, repository.id) is not None:
+                raise GitHubDuplicateSyncJobError() from exc
+            raise
+        return job
+
+    def enqueue_vulnerability_scan_job(
+        self,
+        db: Session,
+        *,
+        repository: GitHubRepository,
+        owner_id: uuid.UUID,
+        force: bool = False,
+        force_refresh: bool = False,
+        max_attempts: int | None = None,
+    ) -> GitHubSyncJob:
+        existing = self.get_active_job_for_repository(db, repository.id)
+        if existing is not None:
+            raise GitHubDuplicateSyncJobError()
+
+        if repository.active_sync_id is None:
+            raise GitHubVulnerabilityScanRequiresDependenciesError()
+        active_sync = db.get(GitHubRepositorySync, repository.active_sync_id)
+        if (
+            active_sync is None
+            or active_sync.repository_id != repository.id
+            or active_sync.owner_id != owner_id
+            or active_sync.sync_scope == "tree_discovery"
+        ):
+            raise GitHubVulnerabilityScanRequiresDependenciesError()
+
+        dep_run = db.scalar(
+            select(GitHubRepositoryDependencyRun).where(
+                GitHubRepositoryDependencyRun.sync_id == active_sync.id,
+                GitHubRepositoryDependencyRun.repository_id == repository.id,
+                GitHubRepositoryDependencyRun.owner_id == owner_id,
+                GitHubRepositoryDependencyRun.is_active.is_(True),
+                GitHubRepositoryDependencyRun.status.in_(
+                    ("completed", "partially_completed")
+                ),
+            )
+        )
+        if dep_run is None:
+            raise GitHubVulnerabilityScanRequiresDependenciesError()
+
+        settings = get_settings()
+        if not force and not force_refresh:
+            completed_active = db.scalar(
+                select(GitHubRepositoryVulnerabilityScan).where(
+                    GitHubRepositoryVulnerabilityScan.sync_id == active_sync.id,
+                    GitHubRepositoryVulnerabilityScan.dependency_run_id == dep_run.id,
+                    GitHubRepositoryVulnerabilityScan.repository_id == repository.id,
+                    GitHubRepositoryVulnerabilityScan.owner_id == owner_id,
+                    GitHubRepositoryVulnerabilityScan.is_active.is_(True),
+                    GitHubRepositoryVulnerabilityScan.status.in_(
+                        ("completed", "completed_with_warnings")
+                    ),
+                    GitHubRepositoryVulnerabilityScan.scanner_version
+                    == settings.github_vuln_scanner_version,
+                )
+            )
+            if completed_active is not None:
+                raise GitHubAlreadyScannedVulnerabilitiesError()
+
+        job = GitHubSyncJob(
+            repository_id=repository.id,
+            owner_id=owner_id,
+            job_scope="vulnerability_scan",
+            sync_mode=(
+                "force_refresh"
+                if force_refresh
+                else ("force_full" if force else "auto")
+            ),
+            status="queued",
+            progress_phase="queued",
+            attempt_count=0,
+            max_attempts=max_attempts or settings.github_sync_job_max_attempts,
+        )
+        repository.sync_status = "queued"
+        repository.last_sync_error_code = None
+        db.add(job)
+        db.flush()
+
+        scan = GitHubRepositoryVulnerabilityScan(
+            dependency_run_id=dep_run.id,
+            sync_id=active_sync.id,
+            repository_id=repository.id,
+            owner_id=owner_id,
+            commit_sha=dep_run.commit_sha,
+            scanner_version=settings.github_vuln_scanner_version,
+            job_id=job.id,
+            status="queued",
+            is_active=False,
+            force_refresh=bool(force_refresh),
+        )
+        db.add(scan)
+
+        try:
+            db.commit()
+            db.refresh(job)
+        except IntegrityError as exc:
+            db.rollback()
+            if self.get_active_job_for_repository(db, repository.id) is not None:
+                raise GitHubDuplicateSyncJobError() from exc
+            raise
+        return job
+
     def request_cancel_job(
         self,
         db: Session,
@@ -387,6 +572,18 @@ class GitHubSyncJobManager:
                 terminal_status="cancelled",
                 reason="abandoned_staging_cancel",
             )
+            if job.job_scope == "vulnerability_scan":
+                queued_scan = db.scalar(
+                    select(GitHubRepositoryVulnerabilityScan).where(
+                        GitHubRepositoryVulnerabilityScan.job_id == job.id,
+                        GitHubRepositoryVulnerabilityScan.is_active.is_(False),
+                    )
+                )
+                if queued_scan is not None:
+                    queued_scan.status = "cancelled"
+                    queued_scan.error_code = "CANCELLED_BY_USER"
+                    queued_scan.error_message = "Vulnerability scan was cancelled before worker execution."
+                    queued_scan.completed_at = now
             job.status = "cancelled"
             job.completed_at = now
             job.worker_id = None
@@ -431,6 +628,30 @@ class GitHubSyncJobManager:
                     terminal_status="cancelled",
                     reason="abandoned_staging_cancel",
                 )
+                if job.job_scope == "dependency_analysis" and repo is not None and repo.active_sync_id is not None:
+                    stale_dep = db.scalar(
+                        select(GitHubRepositoryDependencyRun).where(
+                            GitHubRepositoryDependencyRun.sync_id == repo.active_sync_id,
+                            GitHubRepositoryDependencyRun.status == "staging",
+                        )
+                    )
+                    if stale_dep is not None:
+                        stale_dep.status = "cancelled"
+                        stale_dep.is_active = False
+                        stale_dep.error_code = "CANCELLED_BY_USER"
+                        stale_dep.completed_at = current
+                elif job.job_scope == "vulnerability_scan":
+                    stale_scan = db.scalar(
+                        select(GitHubRepositoryVulnerabilityScan).where(
+                            GitHubRepositoryVulnerabilityScan.job_id == job.id,
+                            GitHubRepositoryVulnerabilityScan.is_active.is_(False),
+                        )
+                    )
+                    if stale_scan is not None:
+                        stale_scan.status = "cancelled"
+                        stale_scan.is_active = False
+                        stale_scan.error_code = "CANCELLED_BY_USER"
+                        stale_scan.completed_at = current
                 job.status = "cancelled"
                 job.completed_at = current
                 job.error_code = "CANCELLED_BY_USER"
@@ -440,13 +661,24 @@ class GitHubSyncJobManager:
             elif job.attempt_count < job.max_attempts:
                 job.status = "queued"
                 job.next_retry_at = current
-                job.progress_phase = "queued"
+                job.progress_phase = "retrying"
                 job.error_code = "WORKER_LEASE_EXPIRED"
                 job.error_message = (
-                    "Previous worker lease expired before completion; job re-queued."
+                    "Previous worker lease expired before completion; job queued for retry."
                 )
+                if job.job_scope == "vulnerability_scan":
+                    retrying_scan = db.scalar(
+                        select(GitHubRepositoryVulnerabilityScan).where(
+                            GitHubRepositoryVulnerabilityScan.job_id == job.id,
+                            GitHubRepositoryVulnerabilityScan.is_active.is_(False),
+                        )
+                    )
+                    if retrying_scan is not None:
+                        retrying_scan.status = "retrying"
+                        retrying_scan.error_code = job.error_code
+                        retrying_scan.error_message = job.error_message
                 if repo is not None:
-                    repo.sync_status = "queued"
+                    repo.sync_status = "retrying"
                     repo.last_sync_error_code = job.error_code
             else:
                 self._cleanup_abandoned_staging_for_job(
@@ -474,6 +706,32 @@ class GitHubSyncJobManager:
                             stale_cls.is_active = False
                             stale_cls.error_code = "MAX_RETRIES_EXCEEDED"
                             stale_cls.completed_at = current
+                        repo.sync_status = self._restored_idle_repo_status(repo)
+                    elif job.job_scope == "dependency_analysis" and repo.active_sync_id is not None:
+                        stale_dep = db.scalar(
+                            select(GitHubRepositoryDependencyRun).where(
+                                GitHubRepositoryDependencyRun.sync_id == repo.active_sync_id,
+                                GitHubRepositoryDependencyRun.status == "staging",
+                            )
+                        )
+                        if stale_dep is not None:
+                            stale_dep.status = "failed"
+                            stale_dep.is_active = False
+                            stale_dep.error_code = "MAX_RETRIES_EXCEEDED"
+                            stale_dep.completed_at = current
+                        repo.sync_status = self._restored_idle_repo_status(repo)
+                    elif job.job_scope == "vulnerability_scan":
+                        stale_scan = db.scalar(
+                            select(GitHubRepositoryVulnerabilityScan).where(
+                                GitHubRepositoryVulnerabilityScan.job_id == job.id,
+                                GitHubRepositoryVulnerabilityScan.is_active.is_(False),
+                            )
+                        )
+                        if stale_scan is not None:
+                            stale_scan.status = "failed"
+                            stale_scan.is_active = False
+                            stale_scan.error_code = "MAX_RETRIES_EXCEEDED"
+                            stale_scan.completed_at = current
                         repo.sync_status = self._restored_idle_repo_status(repo)
                     else:
                         repo.sync_status = "failed"
@@ -561,6 +819,7 @@ class GitHubSyncJobManager:
         phase: str,
         completed: int | None = None,
         total: int | None = None,
+        live_summary: dict[str, Any] | None = None,
     ) -> bool:
         values: dict[str, Any] = {"progress_phase": phase[:48]}
         if completed is not None:
@@ -576,11 +835,18 @@ class GitHubSyncJobManager:
                 GitHubSyncJob.worker_id == worker_id,
             )
             .values(**values)
-            .returning(GitHubSyncJob.cancel_requested)
+            .returning(GitHubSyncJob.cancel_requested, GitHubSyncJob.repository_id)
         ).first()
-        db.commit()
         if row is None:
+            db.commit()
             return True
+        if live_summary is not None:
+            repo = db.get(GitHubRepository, row[1])
+            if repo is not None:
+                merged = dict(repo.sync_summary or {})
+                merged.update(live_summary)
+                repo.sync_summary = merged
+        db.commit()
         return bool(row[0])
 
     @staticmethod
@@ -764,11 +1030,13 @@ class GitHubSyncJobManager:
                 reason="abandoned_staging_cancel",
             )
             job.status = "cancelled"
+            job.progress_phase = "cancelled"
             job.completed_at = now
             job.worker_id = None
             job.locked_until = None
             job.error_code = "CANCELLED_BY_USER"
             job.error_message = "Synchronization was cancelled by user."
+            self._restore_active_sync_summary_if_present(db, repo)
             repo.sync_status = self._restored_idle_repo_status(repo)
             db.commit()
             db.refresh(job)
@@ -776,6 +1044,147 @@ class GitHubSyncJobManager:
 
         previous_commit = repo.last_synced_commit_sha
         previous_active_sync_id = repo.active_sync_id
+
+        # Strict completeness guard: NEVER activate an incomplete, truncated, budget-exhausted,
+        # or quarantined snapshot; preserve previous active snapshot intact on failure.
+        is_incomplete = bool(
+            discovery.is_partial
+            or discovery.files_quarantined > 0
+            or discovery.files_failed > 0
+            or discovery.partial_reasons
+        )
+        if is_incomplete:
+            reasons = list(discovery.partial_reasons or [])
+            if "GIT_TREE_TRUNCATED" in reasons:
+                fail_code = "GIT_TREE_TRUNCATED"
+                fail_msg = "Repository tree traversal exceeded safety limits before all files were discovered."
+            elif "RETRIEVAL_BUDGET_REACHED" in reasons or "RETRIEVAL_BUDGET_EXCEEDED" in reasons:
+                fail_code = "RETRIEVAL_BUDGET_EXCEEDED"
+                fail_msg = "Repository exceeded configured synchronization file or byte limits."
+            elif "INVALID_GIT_PATH" in reasons:
+                fail_code = "INVALID_GIT_PATH"
+                fail_msg = "Repository contains invalid or unsafe file paths and cannot be activated."
+            elif "UNSUPPORTED_ENCODING" in reasons:
+                fail_code = "UNSUPPORTED_ENCODING"
+                fail_msg = "One or more source files use an unsupported or corrupt text encoding."
+            elif discovery.files_quarantined > 0:
+                fail_code = "SECRET_REDACTION_FAILED"
+                fail_msg = (
+                    f"{discovery.files_quarantined} file(s) failed secret redaction verification "
+                    "and were quarantined; snapshot activation aborted."
+                )
+            else:
+                fail_code = "GITHUB_SYNC_RETRIEVAL_INCOMPLETE"
+                fail_msg = (
+                    f"Synchronization failed with {discovery.files_failed} failed file(s); "
+                    "incomplete snapshot was not activated."
+                )
+
+            if staging_sync_id is not None:
+                staging = db.scalar(
+                    select(GitHubRepositorySync)
+                    .where(
+                        GitHubRepositorySync.id == staging_sync_id,
+                        GitHubRepositorySync.repository_id == repo.id,
+                        GitHubRepositorySync.owner_id == repo.owner_id,
+                    )
+                    .with_for_update()
+                )
+                if staging is not None:
+                    staging.status = "failed"
+                    staging.tree_truncated = discovery.tree_truncated
+                    staging.truncation_strategy = discovery.truncation_strategy
+                    staging.files_discovered = discovery.files_discovered
+                    staging.directories_discovered = discovery.directories_discovered
+                    staging.symlinks_detected = discovery.symlinks_detected
+                    staging.submodules_detected = discovery.submodules_detected
+                    staging.excluded_entries_count = discovery.excluded_entries_count
+                    staging.files_retrieved = discovery.files_retrieved
+                    staging.files_skipped = discovery.files_skipped
+                    staging.files_failed = discovery.files_failed
+                    staging.files_quarantined = discovery.files_quarantined
+                    staging.secrets_redacted_total = discovery.secrets_redacted_total
+                    staging.sanitized_bytes_persisted = 0
+                    staging.partial_reasons = reasons
+                    staging.sync_summary = dict(discovery.sync_summary)
+                    staging.error_code = fail_code[:64]
+                    staging.error_message = fail_msg[:500]
+                    staging.completed_at = now
+                    old_staged_keys = [
+                        k
+                        for k in db.scalars(
+                            select(GitHubRepositoryFile.sanitized_storage_key).where(
+                                GitHubRepositoryFile.sync_id == staging.id,
+                                GitHubRepositoryFile.sanitized_storage_key.is_not(None),
+                            )
+                        ).all()
+                        if k
+                    ]
+                    db.execute(
+                        delete(GitHubRepositoryFile).where(
+                            GitHubRepositoryFile.sync_id == staging.id
+                        )
+                    )
+                    if old_staged_keys:
+                        GitHubBlobCleanupManager.enqueue_keys(
+                            db,
+                            owner_id=repo.owner_id,
+                            repository_id=repo.id,
+                            storage_keys=old_staged_keys,
+                            reason="incomplete_snapshot_rejected",
+                            commit=False,
+                        )
+            else:
+                db.add(
+                    GitHubRepositorySync(
+                        repository_id=repo.id,
+                        owner_id=repo.owner_id,
+                        job_id=job.id,
+                        branch=discovery.branch,
+                        commit_sha=discovery.commit_sha,
+                        previous_commit_sha=previous_commit,
+                        tree_sha=discovery.tree_sha,
+                        sync_mode=discovery.sync_mode,
+                        sync_scope=discovery.sync_scope,
+                        files_indexed=False,
+                        status="failed",
+                        tree_truncated=discovery.tree_truncated,
+                        truncation_strategy=discovery.truncation_strategy,
+                        files_discovered=discovery.files_discovered,
+                        directories_discovered=discovery.directories_discovered,
+                        symlinks_detected=discovery.symlinks_detected,
+                        submodules_detected=discovery.submodules_detected,
+                        excluded_entries_count=discovery.excluded_entries_count,
+                        files_retrieved=discovery.files_retrieved,
+                        files_skipped=discovery.files_skipped,
+                        files_failed=discovery.files_failed,
+                        files_quarantined=discovery.files_quarantined,
+                        secrets_redacted_total=discovery.secrets_redacted_total,
+                        sanitized_bytes_persisted=0,
+                        partial_reasons=reasons,
+                        sync_summary=dict(discovery.sync_summary),
+                        error_code=fail_code[:64],
+                        error_message=fail_msg[:500],
+                        started_at=job.started_at,
+                        completed_at=now,
+                    )
+                )
+
+            job.status = "failed"
+            job.progress_phase = "failed"
+            job.completed_at = now
+            job.worker_id = None
+            job.locked_until = None
+            job.heartbeat_at = None
+            job.error_code = fail_code[:64]
+            job.error_message = fail_msg[:500]
+
+            repo.sync_status = "failed"
+            repo.last_sync_error_code = fail_code[:64]
+            repo.sync_summary = dict(discovery.sync_summary)
+            db.commit()
+            db.refresh(job)
+            return job
 
         # Refresh repository metadata cleanly
         repo.full_name = remote_repo.full_name
@@ -789,7 +1198,7 @@ class GitHubSyncJobManager:
         repo.visibility = remote_repo.visibility
         repo.is_accessible = True
 
-        sync_status_val = "partially_completed" if discovery.is_partial else "completed"
+        sync_status_val = "completed"
 
         if staging_sync_id is not None:
             staging = db.scalar(
@@ -817,7 +1226,7 @@ class GitHubSyncJobManager:
             staging.files_quarantined = discovery.files_quarantined
             staging.secrets_redacted_total = discovery.secrets_redacted_total
             staging.sanitized_bytes_persisted = discovery.sanitized_bytes_persisted
-            staging.partial_reasons = list(discovery.partial_reasons)
+            staging.partial_reasons = []
             staging.sync_summary = dict(discovery.sync_summary)
             staging.completed_at = now
             db.flush()
@@ -825,9 +1234,7 @@ class GitHubSyncJobManager:
             # Atomic snapshot activation via composite FK (active_sync_id, id)
             repo.active_sync_id = staging.id
             repo.intelligence_level = "sources_redacted"
-            repo.sync_status = (
-                "partially_completed" if discovery.is_partial else "sources_retrieved"
-            )
+            repo.sync_status = "sources_retrieved"
 
             # Supersede previous snapshot & enqueue unreferenced keys for safe deferred delete
             if previous_active_sync_id is not None and previous_active_sync_id != staging.id:
@@ -888,16 +1295,14 @@ class GitHubSyncJobManager:
                         symlinks_detected=discovery.symlinks_detected,
                         submodules_detected=discovery.submodules_detected,
                         excluded_entries_count=discovery.excluded_entries_count,
-                        partial_reasons=list(discovery.partial_reasons),
+                        partial_reasons=[],
                         sync_summary=dict(discovery.sync_summary),
                         started_at=job.started_at,
                         completed_at=now,
                     )
                 )
             repo.intelligence_level = "tree_only"
-            repo.sync_status = (
-                "partially_completed" if discovery.is_partial else "tree_discovered"
-            )
+            repo.sync_status = "tree_discovered"
 
         repo.last_synced_at = now
         if discovery.commit_sha is not None:
@@ -949,6 +1354,7 @@ class GitHubSyncJobManager:
         )
         now = _utcnow()
         job.status = "cancelled"
+        job.progress_phase = "cancelled"
         job.completed_at = now
         job.worker_id = None
         job.locked_until = None
@@ -958,6 +1364,7 @@ class GitHubSyncJobManager:
 
         repo = db.get(GitHubRepository, job.repository_id)
         if repo is not None:
+            self._restore_active_sync_summary_if_present(db, repo)
             repo.sync_status = self._restored_idle_repo_status(repo)
         db.commit()
         db.refresh(job)
@@ -1009,14 +1416,15 @@ class GitHubSyncJobManager:
             if repo is not None:
                 repo.sync_status = self._restored_idle_repo_status(repo)
         elif job.attempt_count < job.max_attempts:
-            # Keep staging_sync intact for pinned commit retry resumption
-            exp_backoff = min(300, 2 ** max(1, job.attempt_count))
+            # Keep staging_sync intact for pinned commit retry resumption with jittered backoff
+            jitter_factor = random.uniform(0.75, 1.25)
+            exp_backoff = min(300, max(1, int(round((2 ** max(1, job.attempt_count)) * jitter_factor))))
             delay = max(retry_after_seconds or 0, exp_backoff)
             job.status = "queued"
-            job.progress_phase = "queued"
+            job.progress_phase = "retrying"
             job.next_retry_at = now + timedelta(seconds=delay)
             if repo is not None:
-                repo.sync_status = "queued"
+                repo.sync_status = "retrying"
                 repo.last_sync_error_code = safe_code
         else:
             self._cleanup_abandoned_staging_for_job(
@@ -1026,6 +1434,7 @@ class GitHubSyncJobManager:
                 reason="abandoned_staging_retries_exhausted",
             )
             job.status = "failed"
+            job.progress_phase = "failed"
             job.completed_at = now
             if repo is not None:
                 repo.sync_status = "failed"
@@ -1068,6 +1477,7 @@ class GitHubSyncJobManager:
         safe_msg = redact_github_secrets(error_message)[:500]
 
         job.status = "failed"
+        job.progress_phase = "failed"
         job.completed_at = now
         job.worker_id = None
         job.locked_until = None

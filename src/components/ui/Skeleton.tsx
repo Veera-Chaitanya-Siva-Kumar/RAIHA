@@ -3,7 +3,7 @@ import React from "react";
 export function Skeleton({ className = "" }: { className?: string }) {
   return (
     <div
-      className={`animate-pulse rounded-lg bg-[var(--bg-surface)] ${className}`}
+      className={`cosmic-skeleton rounded-lg border border-[var(--cosmic-rim-border)]/40 ${className}`}
       aria-hidden="true"
     />
   );

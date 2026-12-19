@@ -46,6 +46,23 @@ class OllamaProvider(BaseLLMProvider):
         self._enabled = enabled
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout_seconds
+        self._client = (
+            httpx.AsyncClient(
+                timeout=timeout_seconds,
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            )
+            if enabled and base_url
+            else None
+        )
+
+    def _get_client(self) -> httpx.AsyncClient:
+        self.ensure_configured()
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(
+                timeout=self._timeout,
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            )
+        return self._client
 
     def is_configured(self) -> bool:
         return bool(self._enabled and self._base_url)
@@ -108,8 +125,8 @@ class OllamaProvider(BaseLLMProvider):
         payload = self._build_payload(request, provider_model_id, stream=False)
 
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                resp = await client.post(f"{self._base_url}/api/chat", json=payload)
+            client = self._get_client()
+            resp = await client.post(f"{self._base_url}/api/chat", json=payload)
         except httpx.TimeoutException as exc:
             raise ProviderTimeoutError(
                 "Local Ollama request timed out.",
@@ -180,10 +197,10 @@ class OllamaProvider(BaseLLMProvider):
         )
 
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                async with client.stream(
-                    "POST", f"{self._base_url}/api/chat", json=payload
-                ) as resp:
+            client = self._get_client()
+            async with client.stream(
+                "POST", f"{self._base_url}/api/chat", json=payload
+            ) as resp:
                     if resp.status_code in (400, 404):
                         raise InvalidAIRequestError(
                             f"Ollama rejected stream request (status {resp.status_code}).",

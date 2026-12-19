@@ -5,19 +5,24 @@ import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertCircle,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Download,
   Eye,
   FilePlus2,
+  FileText,
   MessageSquareText,
   MoreHorizontal,
+  RefreshCw,
   RotateCw,
   Search,
   Trash2,
   UploadCloud,
 } from "lucide-react";
+import { CosmicPageHero } from "@/components/brand/CosmicPageHero";
 import { DeleteConfirmModal } from "@/components/documents/DeleteConfirmModal";
 import { DocumentPreviewModal } from "@/components/documents/DocumentPreviewModal";
 import { DocumentStatusBadge } from "@/components/documents/DocumentStatusBadge";
@@ -65,6 +70,7 @@ export function DocumentsView() {
     retryDocumentEmbedding,
     createConversation,
     addToast,
+    notifyEvent,
   } = useApp();
 
   const qParam = searchParams.get("q") ?? "";
@@ -103,7 +109,7 @@ export function DocumentsView() {
   const [isPageDragOver, setIsPageDragOver] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement>(null);
   const portalMenuRef = useRef<HTMLDivElement>(null);
-  const triggerRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const activeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const pollAttemptRef = useRef<number>(0);
 
   // Refresh latest document statuses whenever user returns to Documents page
@@ -192,6 +198,17 @@ export function DocumentsView() {
             });
             if (nextState.isTerminal) {
               reachedTerminal = true;
+              const failed =
+                detail.processing_status === "failed" ||
+                detail.embedding_status === "failed";
+              notifyEvent({
+                title: failed
+                  ? `${matchingDoc.name} processing failed`
+                  : `${matchingDoc.name} ready`,
+                description: nextState.label,
+                category: "document_status",
+                variant: failed ? "error" : "success",
+              });
             }
           }
         }
@@ -228,6 +245,7 @@ export function DocumentsView() {
     documents,
     embeddingEnabled,
     isAuthenticated,
+    notifyEvent,
     refreshDocuments,
   ]);
 
@@ -244,6 +262,7 @@ export function DocumentsView() {
   const closeRowMenu = useCallback(() => {
     setOpenMenuId(null);
     setMenuCoords(null);
+    activeTriggerRef.current = null;
   }, []);
 
   const measureAndPlaceMenu = useCallback(
@@ -277,6 +296,7 @@ export function DocumentsView() {
         closeRowMenu();
         return;
       }
+      activeTriggerRef.current = triggerEl;
       setOpenMenuId(docId);
       measureAndPlaceMenu(docId, triggerEl);
     },
@@ -287,15 +307,13 @@ export function DocumentsView() {
     if (!openMenuId) return;
 
     const rafId = window.requestAnimationFrame(() => {
-      const triggerEl = triggerRefs.current.get(openMenuId) ?? null;
-      measureAndPlaceMenu(openMenuId, triggerEl);
+      measureAndPlaceMenu(openMenuId, activeTriggerRef.current);
     });
 
     function handleOutside(e: MouseEvent) {
       const target = e.target as Node;
       const inMenu = portalMenuRef.current?.contains(target) ?? false;
-      const triggerEl = openMenuId ? triggerRefs.current.get(openMenuId) : null;
-      const inTrigger = triggerEl?.contains(target) ?? false;
+      const inTrigger = activeTriggerRef.current?.contains(target) ?? false;
       if (!inMenu && !inTrigger) {
         closeRowMenu();
       }
@@ -308,8 +326,7 @@ export function DocumentsView() {
     }
 
     function handleViewportChange() {
-      const triggerEl = openMenuId ? triggerRefs.current.get(openMenuId) ?? null : null;
-      measureAndPlaceMenu(openMenuId!, triggerEl);
+      measureAndPlaceMenu(openMenuId!, activeTriggerRef.current);
     }
 
     document.addEventListener("mousedown", handleOutside);
@@ -496,6 +513,26 @@ export function DocumentsView() {
     }
   }
 
+  const docMetrics = useMemo(() => {
+    let indexed = 0;
+    let attention = 0;
+    for (const d of documents) {
+      const lc = lifecycleByDocId.get(d.id);
+      if (!lc) continue;
+      if (lc.canRetryProcessing || lc.canRetryEmbedding || lc.tone === "error") {
+        attention += 1;
+      } else if (lc.tone === "success" && lc.isTerminal) {
+        indexed += 1;
+      }
+    }
+    return {
+      total: documents.length,
+      indexed,
+      processing: activeDocIds.length,
+      attention,
+    };
+  }, [documents, lifecycleByDocId, activeDocIds.length]);
+
   const showingFrom = filteredDocuments.length === 0 ? 0 : startIdx + 1;
   const showingTo = Math.min(
     startIdx + paginatedDocs.length,
@@ -504,7 +541,7 @@ export function DocumentsView() {
 
   return (
     <div
-      className="relative space-y-5"
+      className="relative space-y-6"
       onDragOver={(e) => {
         e.preventDefault();
         setIsPageDragOver(true);
@@ -519,9 +556,9 @@ export function DocumentsView() {
       {/* Drag-and-drop overlay */}
       {isPageDragOver && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-6 backdrop-blur-xs">
-          <div className="flex max-w-md flex-col items-center rounded-2xl border-2 border-dashed border-[var(--border-active)] bg-[var(--bg-card)] px-10 py-12 text-center shadow-2xl">
+          <div className="cosmic-card flex max-w-md flex-col items-center rounded-2xl border-2 border-dashed border-[var(--cosmic-rim-active)] px-10 py-12 text-center shadow-2xl">
             <UploadCloud className="mb-3 h-10 w-10 text-[var(--text-strong)]" />
-            <p className="text-base font-semibold text-[var(--text-primary)]">
+            <p className="text-base font-semibold text-[var(--text-strong)]">
               Drop documents to upload
             </p>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
@@ -531,41 +568,127 @@ export function DocumentsView() {
         </div>
       )}
 
-      {/* Page Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-[24px] sm:text-[26px] font-semibold tracking-tight text-[var(--text-primary)]">
-            Documents
-          </h1>
-          <p className="mt-0.5 text-[13.5px] text-[var(--text-muted)]">
-            Upload, manage and interact with your enterprise knowledge.
-          </p>
-        </div>
+      {/* Cosmic Planetary Hero Header */}
+      <CosmicPageHero
+        title="Documents"
+        description="Upload, extract, index, and manage your enterprise workspace documents across projects and AI pipelines."
+        artwork="planetary-horizon"
+        eyebrow={
+          <>
+            <span>Ingestion Storage</span>
+            <span>•</span>
+            <span>PostgreSQL + Vector Pipeline</span>
+          </>
+        }
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void refreshDocuments()}
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isLoadingDocuments ? "animate-spin" : ""}`}
+              />
+              <span>Refresh</span>
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => setUploadModalOpen(true)}
+            >
+              <FilePlus2 className="h-4 w-4" />
+              <span>Upload Document</span>
+            </Button>
+          </>
+        }
+      />
 
-        <Button
-          variant="primary"
-          onClick={() => setUploadModalOpen(true)}
-          className="w-fit"
-        >
-          <FilePlus2 className="h-4 w-4" />
-          <span>Upload Document</span>
-        </Button>
+      {/* Document Pipeline KPIs */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Card variant="interactive" className="p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              Total Documents
+            </span>
+            <FileText className="h-4 w-4 text-[var(--text-muted)]" />
+          </div>
+          <p className="mt-2 text-2xl font-semibold tabular-nums text-[var(--text-strong)]">
+            {docMetrics.total}
+          </p>
+          <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+            Stored in workspace repository
+          </p>
+        </Card>
+
+        <Card variant="interactive" className="p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              Indexed &amp; Ready
+            </span>
+            <CheckCircle2 className="h-4 w-4 text-[#10B981]" />
+          </div>
+          <p className="mt-2 text-2xl font-semibold tabular-nums text-[var(--text-strong)]">
+            {docMetrics.indexed}
+          </p>
+          <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+            Ready for grounded RAG chat
+          </p>
+        </Card>
+
+        <Card variant="interactive" className="p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              Processing
+            </span>
+            <Clock className="h-4 w-4 text-[var(--text-muted)]" />
+          </div>
+          <p className="mt-2 text-2xl font-semibold tabular-nums text-[var(--text-strong)]">
+            {docMetrics.processing}
+          </p>
+          <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+            Active extraction or embedding
+          </p>
+        </Card>
+
+        <Card variant="interactive" className="p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              Attention Needed
+            </span>
+            <AlertCircle
+              className={`h-4 w-4 ${
+                docMetrics.attention > 0 ? "text-[#EF4444]" : "text-[var(--text-muted)]"
+              }`}
+            />
+          </div>
+          <p
+            className={`mt-2 text-2xl font-semibold tabular-nums ${
+              docMetrics.attention > 0 ? "text-[#EF4444]" : "text-[var(--text-strong)]"
+            }`}
+          >
+            {docMetrics.attention}
+          </p>
+          <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+            Eligible for extraction or index retry
+          </p>
+        </Card>
       </div>
 
       {/* Search & Filters Toolbar */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search documents..."
-            className="h-10 w-full rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-card)] pl-10 pr-4 text-[13px] text-[var(--text-primary)] placeholder-[var(--text-muted)] transition-colors focus:border-[var(--border-active)] focus:outline-none"
-          />
-        </div>
+      <Card variant="glass" className="p-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search documents..."
+              className="h-9 w-full rounded-[10px] border border-[var(--cosmic-rim-border)] bg-[var(--cosmic-glass-bg)] pl-10 pr-4 text-[13px] text-[var(--text-primary)] placeholder-[var(--text-muted)] transition-colors focus:border-[var(--cosmic-rim-active)] focus:outline-none"
+            />
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
           <Dropdown
             value={typeFilter}
             onChange={(val) => {
@@ -607,8 +730,9 @@ export function DocumentsView() {
               { label: "Size (Smallest)", value: "size-asc" },
             ]}
           />
+          </div>
         </div>
-      </div>
+      </Card>
 
       {/* Error banner */}
       {documentsError && (
@@ -671,11 +795,11 @@ export function DocumentsView() {
           }
         />
       ) : (
-        <Card ref={menuContainerRef} className="overflow-hidden">
-          <div className="overflow-x-auto">
+        <Card variant="glass" ref={menuContainerRef} className="overflow-hidden">
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full min-w-[760px] border-collapse text-left">
               <thead>
-                <tr className="border-b border-[var(--border-divider)] text-[12px] font-medium text-[var(--text-muted)]">
+                <tr className="border-b border-[var(--border-divider)] bg-[var(--bg-recessed)]/75 text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
                   <th className="py-3.5 pl-5 pr-4">Name</th>
                   <th className="py-3.5 px-4">Type</th>
                   <th className="py-3.5 px-4">Project</th>
@@ -775,10 +899,6 @@ export function DocumentsView() {
                             </button>
 
                             <button
-                              ref={(el) => {
-                                if (el) triggerRefs.current.set(doc.id, el);
-                                else triggerRefs.current.delete(doc.id);
-                              }}
                               type="button"
                               aria-haspopup="menu"
                               aria-expanded={menuOpen}
@@ -898,6 +1018,104 @@ export function DocumentsView() {
             </table>
           </div>
 
+          {/* Mobile Responsive Document Cards */}
+          <div className="divide-y divide-[var(--border-divider)] md:hidden">
+            {paginatedDocs.map((doc) => {
+              const menuOpen = openMenuId === doc.id;
+              const detail = statusDetails[doc.id] ?? null;
+              const lifecycle =
+                lifecycleByDocId.get(doc.id) ??
+                deriveDocumentLifecycleState({
+                  doc,
+                  statusDetail: detail,
+                  embeddingEnabled,
+                });
+              const isExpanded = expandedDocId === doc.id;
+              const isRetrying = Boolean(retryingIds[doc.id]);
+
+              return (
+                <div key={doc.id} className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewDoc(doc)}
+                      className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+                    >
+                      <FileTypeIcon type={doc.type} />
+                      <div className="min-w-0">
+                        <p className="truncate text-[13.5px] font-medium text-[var(--text-strong)]">
+                          {doc.name}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                          {doc.project} · {doc.sizeLabel} · {doc.uploadedAt}
+                        </p>
+                      </div>
+                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleDownload(doc)}
+                        aria-label={`Download ${doc.name}`}
+                        className="rounded-lg p-1.5 text-[var(--text-body)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-strong)] cursor-pointer"
+                      >
+                        <Download className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-haspopup="menu"
+                        aria-expanded={menuOpen}
+                        onClick={(e) =>
+                          handleToggleRowMenu(doc.id, e.currentTarget)
+                        }
+                        aria-label={`More actions for ${doc.name}`}
+                        className="rounded-lg p-1.5 text-[var(--text-body)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-strong)] cursor-pointer"
+                      >
+                        <MoreHorizontal className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <TypeBadge label={doc.type} />
+                      <button
+                        type="button"
+                        onClick={() => handleToggleDetails(doc)}
+                        className="inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <DocumentStatusBadge
+                          label={lifecycle.label}
+                          tone={lifecycle.tone}
+                          isActive={lifecycle.isActive}
+                        />
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 text-[var(--text-muted)] transition-transform ${
+                            isExpanded ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    {(lifecycle.canRetryProcessing || lifecycle.canRetryEmbedding) && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={isRetrying}
+                        onClick={() =>
+                          void (lifecycle.canRetryProcessing
+                            ? handleRetryProcessing(doc)
+                            : handleRetryEmbedding(doc))
+                        }
+                      >
+                        <RotateCw className={`h-3 w-3 ${isRetrying ? "animate-spin" : ""}`} />
+                        <span>Retry</span>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
           {/* Table Pagination Footer */}
           <div className="flex flex-col gap-3 border-t border-[var(--border-divider)] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-[12.5px] text-[var(--text-body)]">
@@ -990,7 +1208,7 @@ export function DocumentsView() {
                 maxHeight: menuCoords?.maxHeight,
                 visibility: menuCoords ? "visible" : "hidden",
               }}
-              className="z-50 w-52 overflow-y-auto rounded-xl border border-[var(--border-default)] bg-[var(--bg-card)] p-1 text-left shadow-2xl"
+              className="z-50 w-52 overflow-y-auto rounded-xl border border-[var(--cosmic-rim-border)] bg-[var(--bg-card)]/95 p-1 text-left shadow-2xl backdrop-blur-xl"
             >
               <button
                 type="button"

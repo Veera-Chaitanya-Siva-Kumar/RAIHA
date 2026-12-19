@@ -96,6 +96,9 @@ class GitHubIntegrationService:
             api_base_url=self.settings.github_api_base_url,
             oauth_base_url=self.settings.github_oauth_base_url,
             timeout_seconds=self.settings.github_request_timeout_seconds,
+            http_max_retries=self.settings.github_sync_http_max_retries,
+            http_retry_base_seconds=self.settings.github_sync_http_retry_base_seconds,
+            http_retry_max_sleep_seconds=self.settings.github_sync_http_retry_max_sleep_seconds,
         )
 
     def _require_oauth_configured(self) -> tuple[str, str, GitHubTokenVault]:

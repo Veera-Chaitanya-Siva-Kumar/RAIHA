@@ -7,6 +7,7 @@ import math
 import time
 import uuid
 from collections.abc import Sequence
+from functools import lru_cache
 
 from sqlalchemy.orm import Session
 
@@ -29,7 +30,7 @@ from app.ai.embeddings.interfaces import (
 )
 from app.ai.embeddings.registry import EmbeddingProviderRegistry
 from app.ai.usage.tracker import AIUsageTracker
-from app.core.config import Settings, get_settings
+from app.core.config import Settings, get_env_file_signature, get_settings
 
 EMBEDDING_USAGE_TASK_TYPE = "embedding"
 
@@ -395,13 +396,32 @@ def build_embedding_provider_registry(settings: Settings) -> EmbeddingProviderRe
     return registry
 
 
+@lru_cache(maxsize=2)
+def _get_cached_embedding_service(
+    _env_signature: tuple[int, int] | None,
+) -> EmbeddingService:
+    active_settings = get_settings()
+    active_registry = build_embedding_provider_registry(active_settings)
+    return EmbeddingService(
+        registry=active_registry,
+        provider_id=active_settings.embedding_provider,
+        model_id=active_settings.embedding_model,
+        dimensions=active_settings.embedding_dimensions,
+        batch_size=active_settings.embedding_batch_size,
+        max_retries=active_settings.embedding_max_retries,
+        enabled=active_settings.embedding_enabled,
+    )
+
+
 def build_embedding_service(
     settings: Settings | None = None,
     *,
     registry: EmbeddingProviderRegistry | None = None,
     usage_tracker: AIUsageTracker | None = None,
 ) -> EmbeddingService:
-    """Construct EmbeddingService from Settings while preserving EMBEDDING_ENABLED guard."""
+    """Construct or return cached EmbeddingService preserving EMBEDDING_ENABLED guard."""
+    if settings is None and registry is None and usage_tracker is None:
+        return _get_cached_embedding_service(get_env_file_signature())
     active_settings = settings or get_settings()
     active_registry = registry or build_embedding_provider_registry(active_settings)
     return EmbeddingService(

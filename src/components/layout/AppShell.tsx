@@ -203,7 +203,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         maxWidthClass="max-w-xl"
       >
         <div className="space-y-4">
-          <div className="flex items-center gap-2.5 rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5">
+          <div className="flex items-center gap-2.5 rounded-[10px] border border-[var(--cosmic-rim-border)] bg-[var(--bg-surface)] px-3.5 py-2.5 focus-within:border-[var(--cosmic-rim-active)]">
             <Search className="h-4 w-4 text-[var(--text-muted)]" />
             <input
               type="text"
@@ -224,7 +224,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={handleAskRaihaFromSearch}
-              className="flex w-full items-center justify-between rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-left transition-colors hover:border-[var(--border-active)] cursor-pointer"
+              className="flex w-full items-center justify-between rounded-[10px] border border-[var(--cosmic-rim-border)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-left transition-all hover:border-[var(--cosmic-rim-active)] hover:shadow-[var(--cosmic-glow-soft)] cursor-pointer"
             >
               <span className="flex items-center gap-2.5 text-xs font-medium text-[var(--text-primary)]">
                 <Sparkles className="h-4 w-4 text-[var(--text-strong)]" />

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 
 from sqlalchemy.orm import Session
@@ -158,12 +159,14 @@ class RAGService:
         request_id: str | None = None,
     ) -> RAGContextPackage:
         """Retrieve authorized PG-hydrated chunks, apply optional reranking, and build context."""
+        t0 = time.perf_counter()
         config = self.resolve_config(request)
         retrieval_limit = (
             max(config.top_k, config.rerank_candidate_limit)
             if config.reranking_enabled
             else config.top_k
         )
+        t_ret0 = time.perf_counter()
         hits, model, dimensions = await self.retriever.retrieve(
             db,
             user=user,
@@ -174,7 +177,9 @@ class RAGService:
             score_threshold=config.min_similarity_score,
             request_id=request_id,
         )
+        retrieve_ms = (time.perf_counter() - t_ret0) * 1000.0
 
+        t_rr0 = time.perf_counter()
         reranker = self._active_reranker(config)
         final_limit = (
             config.rerank_final_limit if config.reranking_enabled else config.top_k
@@ -191,7 +196,9 @@ class RAGService:
             final_limit=final_limit,
             min_rerank_score=config.rerank_min_score,
         )
+        rerank_ms = (time.perf_counter() - t_rr0) * 1000.0
 
+        t_ctx0 = time.perf_counter()
         package = self.context_builder.build(
             question=request.question,
             candidates=hits,
@@ -201,13 +208,17 @@ class RAGService:
             ranked_candidates=ranked_candidates,
             reranking_report=reranking_report,
         )
-        logger.debug(
-            "RAG context prepared (user_id=%s, candidates=%d, rerank_status=%s, included=%d, excluded=%d)",
-            user.id,
+        context_ms = (time.perf_counter() - t_ctx0) * 1000.0
+        logger.info(
+            "rag_prepare_context request_id=%s retrieve_ms=%.1f rerank_ms=%.1f context_build_ms=%.1f total_ms=%.1f candidates=%d included=%d est_tokens=%d",
+            request_id,
+            retrieve_ms,
+            rerank_ms,
+            context_ms,
+            (time.perf_counter() - t0) * 1000.0,
             package.budget.retrieved_candidates_count,
-            reranking_report.status.value,
             package.budget.included_chunks_count,
-            package.budget.excluded_chunks_count,
+            package.budget.used_approximate_tokens,
         )
         return package
 

@@ -9,7 +9,9 @@ from typing import Any
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -469,6 +471,13 @@ class GitHubRepositorySync(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    dependency_runs = relationship(
+        "GitHubRepositoryDependencyRun",
+        back_populates="sync_snapshot",
+        foreign_keys="[GitHubRepositoryDependencyRun.sync_id]",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
 
 class GitHubRepositoryFile(Base):
@@ -873,4 +882,896 @@ class GitHubRepositoryFileClassification(Base):
     repository_file = relationship(
         "GitHubRepositoryFile",
         foreign_keys=[file_id],
+    )
+
+
+class GitHubRepositoryDependencyRun(Base):
+    """Snapshot- & version-scoped Milestone 3 dependency discovery run and aggregates."""
+
+    __tablename__ = "github_repository_dependency_runs"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "sync_id",
+            "repository_id",
+            "owner_id",
+            name="uq_gh_dep_runs_id_sync_repo_owner",
+        ),
+        ForeignKeyConstraint(
+            ["sync_id", "repository_id", "owner_id"],
+            [
+                "github_repository_syncs.id",
+                "github_repository_syncs.repository_id",
+                "github_repository_syncs.owner_id",
+            ],
+            name="fk_gh_dep_runs_sync_repo_owner",
+            ondelete="CASCADE",
+        ),
+        Index(
+            "uq_gh_dep_active_per_sync",
+            "sync_id",
+            unique=True,
+            postgresql_where=text("is_active = true"),
+        ),
+        Index(
+            "uq_gh_dep_staging_per_sync",
+            "sync_id",
+            unique=True,
+            postgresql_where=text("status = 'staging'"),
+        ),
+        Index("ix_gh_dep_runs_sync_created", "sync_id", "created_at"),
+        Index("ix_gh_dep_runs_repo_owner", "repository_id", "owner_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    sync_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    analyzer_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="staging", server_default="staging"
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    manifests_discovered_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    manifests_parsed_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    lockfiles_parsed_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    total_dependencies_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    direct_dependencies_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    transitive_dependencies_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    unknown_depth_dependencies_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    runtime_dependencies_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    dev_dependencies_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    resolved_dependencies_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    unresolved_dependencies_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    edges_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    has_lockfile_coverage: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    ecosystems_detected: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    partial_reasons: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+
+    sync_snapshot = relationship(
+        "GitHubRepositorySync",
+        back_populates="dependency_runs",
+        foreign_keys=[sync_id],
+    )
+    dependencies = relationship(
+        "GitHubRepositoryDependency",
+        back_populates="dependency_run",
+        foreign_keys="[GitHubRepositoryDependency.dependency_run_id]",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    edges = relationship(
+        "GitHubRepositoryDependencyEdge",
+        back_populates="dependency_run",
+        foreign_keys="[GitHubRepositoryDependencyEdge.dependency_run_id]",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class GitHubRepositoryDependency(Base):
+    """Snapshot-pinned repository package dependency with version & depth provenance."""
+
+    __tablename__ = "github_repository_dependencies"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "dependency_run_id",
+            "sync_id",
+            "repository_id",
+            "owner_id",
+            name="uq_gh_deps_id_run_sync_repo_owner",
+        ),
+        UniqueConstraint(
+            "dependency_run_id",
+            "dependency_key",
+            name="uq_gh_deps_run_key",
+        ),
+        ForeignKeyConstraint(
+            ["dependency_run_id", "sync_id", "repository_id", "owner_id"],
+            [
+                "github_repository_dependency_runs.id",
+                "github_repository_dependency_runs.sync_id",
+                "github_repository_dependency_runs.repository_id",
+                "github_repository_dependency_runs.owner_id",
+            ],
+            name="fk_gh_deps_run_sync_repo_owner",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["manifest_file_id", "sync_id", "repository_id", "owner_id"],
+            [
+                "github_repository_files.id",
+                "github_repository_files.sync_id",
+                "github_repository_files.repository_id",
+                "github_repository_files.owner_id",
+            ],
+            name="fk_gh_deps_manifest_file_sync_repo_owner",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["lockfile_file_id", "sync_id", "repository_id", "owner_id"],
+            [
+                "github_repository_files.id",
+                "github_repository_files.sync_id",
+                "github_repository_files.repository_id",
+                "github_repository_files.owner_id",
+            ],
+            name="fk_gh_deps_lockfile_file_sync_repo_owner",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "manifest_file_id IS NOT NULL OR lockfile_file_id IS NOT NULL",
+            name="ck_gh_deps_has_source_file",
+        ),
+        Index(
+            "ix_gh_deps_run_ecosystem",
+            "dependency_run_id",
+            "ecosystem",
+        ),
+        Index(
+            "ix_gh_deps_run_depth_scope",
+            "dependency_run_id",
+            "dependency_depth",
+            "dependency_scope",
+        ),
+        Index(
+            "ix_gh_deps_run_norm_name",
+            "dependency_run_id",
+            "normalized_name",
+        ),
+        Index(
+            "ix_gh_deps_owner_repo",
+            "owner_id",
+            "repository_id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    dependency_run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False
+    )
+    sync_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    manifest_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    lockfile_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+
+    ecosystem: Mapped[str] = mapped_column(String(32), nullable=False)
+    package_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    declared_requirement: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    resolved_version: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    version_source: Mapped[str] = mapped_column(String(32), nullable=False)
+    dependency_depth: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="unknown", server_default="unknown"
+    )
+    dependency_scope: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="unknown", server_default="unknown"
+    )
+    relationship_source: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="unavailable", server_default="unavailable"
+    )
+    manifest_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    lockfile_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    dependency_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    extra_metadata: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    dependency_run = relationship(
+        "GitHubRepositoryDependencyRun",
+        back_populates="dependencies",
+        foreign_keys=[dependency_run_id],
+    )
+    manifest_file = relationship(
+        "GitHubRepositoryFile",
+        foreign_keys=[manifest_file_id],
+    )
+    lockfile_file = relationship(
+        "GitHubRepositoryFile",
+        foreign_keys=[lockfile_file_id],
+    )
+
+
+class GitHubRepositoryDependencyEdge(Base):
+    """Directed parent -> child dependency edge strictly isolated to run/snapshot/repo/owner."""
+
+    __tablename__ = "github_repository_dependency_edges"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["dependency_run_id", "sync_id", "repository_id", "owner_id"],
+            [
+                "github_repository_dependency_runs.id",
+                "github_repository_dependency_runs.sync_id",
+                "github_repository_dependency_runs.repository_id",
+                "github_repository_dependency_runs.owner_id",
+            ],
+            name="fk_gh_dep_edges_run_sync_repo_owner",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            [
+                "parent_dependency_id",
+                "dependency_run_id",
+                "sync_id",
+                "repository_id",
+                "owner_id",
+            ],
+            [
+                "github_repository_dependencies.id",
+                "github_repository_dependencies.dependency_run_id",
+                "github_repository_dependencies.sync_id",
+                "github_repository_dependencies.repository_id",
+                "github_repository_dependencies.owner_id",
+            ],
+            name="fk_gh_dep_edges_parent_run_sync_repo_owner",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            [
+                "child_dependency_id",
+                "dependency_run_id",
+                "sync_id",
+                "repository_id",
+                "owner_id",
+            ],
+            [
+                "github_repository_dependencies.id",
+                "github_repository_dependencies.dependency_run_id",
+                "github_repository_dependencies.sync_id",
+                "github_repository_dependencies.repository_id",
+                "github_repository_dependencies.owner_id",
+            ],
+            name="fk_gh_dep_edges_child_run_sync_repo_owner",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint(
+            "dependency_run_id",
+            "parent_dependency_id",
+            "child_dependency_id",
+            "relationship_type",
+            name="uq_gh_dep_edges_run_parent_child_type",
+        ),
+        CheckConstraint(
+            "parent_dependency_id <> child_dependency_id",
+            name="ck_gh_dep_edges_no_self_loop",
+        ),
+        Index(
+            "ix_gh_dep_edges_run_parent",
+            "dependency_run_id",
+            "parent_dependency_id",
+        ),
+        Index(
+            "ix_gh_dep_edges_run_child",
+            "dependency_run_id",
+            "child_dependency_id",
+        ),
+        Index(
+            "ix_gh_dep_edges_owner_repo",
+            "owner_id",
+            "repository_id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    dependency_run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False
+    )
+    sync_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    parent_dependency_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False
+    )
+    child_dependency_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False
+    )
+    relationship_type: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="requires", server_default="requires"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    dependency_run = relationship(
+        "GitHubRepositoryDependencyRun",
+        back_populates="edges",
+        foreign_keys=[dependency_run_id],
+    )
+    parent_dependency = relationship(
+        "GitHubRepositoryDependency",
+        foreign_keys=[parent_dependency_id],
+    )
+    child_dependency = relationship(
+        "GitHubRepositoryDependency",
+        foreign_keys=[child_dependency_id],
+    )
+
+
+class OsvAdvisory(Base):
+    """Normalized OSV advisory catalog cache shared safely across package lookups."""
+
+    __tablename__ = "osv_advisories"
+    __table_args__ = (
+        Index("ix_osv_advisories_severity", "severity"),
+        Index("ix_osv_advisories_expires", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    osv_id: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    aliases: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    cve_ids: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    ghsa_ids: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    summary: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    details: Mapped[str | None] = mapped_column(Text, nullable=True)
+    severity: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="UNKNOWN", server_default="UNKNOWN"
+    )
+    cvss_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cvss_vector: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    cvss_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    affected_ranges: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    fixed_versions: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    references: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    modified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
+class OsvPackageVersionCache(Base):
+    """TTL cache mapping (OSV ecosystem, package name, exact version) to OSV advisory IDs."""
+
+    __tablename__ = "osv_package_version_cache"
+    __table_args__ = (
+        UniqueConstraint(
+            "ecosystem",
+            "package_name",
+            "version",
+            name="uq_osv_pkg_ver_cache_key",
+        ),
+        Index("ix_osv_pkg_ver_cache_expires", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    ecosystem: Mapped[str] = mapped_column(String(32), nullable=False)
+    package_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    version: Mapped[str] = mapped_column(String(128), nullable=False)
+    advisories_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    advisory_ids: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    last_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="ok", server_default="ok"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    advisory_links = relationship(
+        "OsvPackageVersionAdvisory",
+        back_populates="package_version_cache",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class OsvPackageVersionAdvisory(Base):
+    """Normalized package-version cache entry to OSV advisory relationship."""
+
+    __tablename__ = "osv_package_version_advisories"
+    __table_args__ = (
+        UniqueConstraint(
+            "package_version_cache_id",
+            "advisory_id",
+            name="uq_osv_pkg_ver_adv_pair",
+        ),
+        Index("ix_osv_pkg_ver_adv_cache", "package_version_cache_id"),
+        Index("ix_osv_pkg_ver_adv_advisory", "advisory_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    package_version_cache_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("osv_package_version_cache.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    advisory_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("osv_advisories.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    package_version_cache = relationship(
+        "OsvPackageVersionCache",
+        back_populates="advisory_links",
+        foreign_keys=[package_version_cache_id],
+    )
+    advisory = relationship(
+        "OsvAdvisory",
+        foreign_keys=[advisory_id],
+    )
+
+
+class GitHubRepositoryVulnerabilityScan(Base):
+    """Snapshot- & dependency-run-pinned Stage 3D OSV vulnerability scan record."""
+
+    __tablename__ = "github_repository_vulnerability_scans"
+    __table_args__ = (
+        UniqueConstraint(
+            "id",
+            "dependency_run_id",
+            "sync_id",
+            "repository_id",
+            "owner_id",
+            name="uq_gh_vuln_scans_id_dep_sync_repo_owner",
+        ),
+        ForeignKeyConstraint(
+            ["dependency_run_id", "sync_id", "repository_id", "owner_id"],
+            [
+                "github_repository_dependency_runs.id",
+                "github_repository_dependency_runs.sync_id",
+                "github_repository_dependency_runs.repository_id",
+                "github_repository_dependency_runs.owner_id",
+            ],
+            name="fk_gh_vuln_scans_dep_run",
+            ondelete="CASCADE",
+        ),
+        Index(
+            "uq_gh_vuln_active_per_sync",
+            "sync_id",
+            unique=True,
+            postgresql_where=text("is_active = true"),
+        ),
+        Index(
+            "uq_gh_vuln_running_per_sync",
+            "sync_id",
+            unique=True,
+            postgresql_where=text("status IN ('running', 'retrying')"),
+        ),
+        Index("ix_gh_vuln_scans_sync_created", "sync_id", "created_at"),
+        Index("ix_gh_vuln_scans_repo_owner", "repository_id", "owner_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    dependency_run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False
+    )
+    sync_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    scanner_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="queued", server_default="queued"
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    force_refresh: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    total_dependencies_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    eligible_exact_dependencies_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    unique_package_versions_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    scanned_package_versions_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    skipped_dependencies_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    cache_hits_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    osv_queries_executed_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    total_findings_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    critical_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    high_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    medium_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    low_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    unknown_severity_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    warnings: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    skip_reason_counts: Mapped[dict[str, int]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    findings = relationship(
+        "GitHubRepositoryVulnerabilityFinding",
+        back_populates="scan",
+        foreign_keys="[GitHubRepositoryVulnerabilityFinding.scan_id]",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    skipped_dependencies = relationship(
+        "GitHubRepositoryVulnerabilitySkipped",
+        back_populates="scan",
+        foreign_keys="[GitHubRepositoryVulnerabilitySkipped.scan_id]",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class GitHubRepositoryVulnerabilityFinding(Base):
+    """Snapshot- & dependency-pinned vulnerability finding linked to normalized OSV data."""
+
+    __tablename__ = "github_repository_vulnerability_findings"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["scan_id", "dependency_run_id", "sync_id", "repository_id", "owner_id"],
+            [
+                "github_repository_vulnerability_scans.id",
+                "github_repository_vulnerability_scans.dependency_run_id",
+                "github_repository_vulnerability_scans.sync_id",
+                "github_repository_vulnerability_scans.repository_id",
+                "github_repository_vulnerability_scans.owner_id",
+            ],
+            name="fk_gh_vuln_findings_scan",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            [
+                "dependency_id",
+                "dependency_run_id",
+                "sync_id",
+                "repository_id",
+                "owner_id",
+            ],
+            [
+                "github_repository_dependencies.id",
+                "github_repository_dependencies.dependency_run_id",
+                "github_repository_dependencies.sync_id",
+                "github_repository_dependencies.repository_id",
+                "github_repository_dependencies.owner_id",
+            ],
+            name="fk_gh_vuln_findings_dep",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint(
+            "scan_id",
+            "dependency_id",
+            "osv_id",
+            name="uq_gh_vuln_findings_scan_dep_osv",
+        ),
+        Index("ix_gh_vuln_findings_scan_sev", "scan_id", "severity"),
+        Index("ix_gh_vuln_findings_scan_eco", "scan_id", "ecosystem"),
+        Index("ix_gh_vuln_findings_scan_pkg", "scan_id", "normalized_name"),
+        Index("ix_gh_vuln_findings_scan_osv", "scan_id", "osv_id"),
+        Index("ix_gh_vuln_findings_owner_repo", "owner_id", "repository_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    scan_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    dependency_run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False
+    )
+    sync_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    dependency_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False
+    )
+    advisory_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("osv_advisories.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    ecosystem: Mapped[str] = mapped_column(String(32), nullable=False)
+    package_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    resolved_version: Mapped[str] = mapped_column(String(128), nullable=False)
+    version_source: Mapped[str] = mapped_column(String(32), nullable=False)
+    osv_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    aliases: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    cve_ids: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    ghsa_ids: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    severity: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="UNKNOWN", server_default="UNKNOWN"
+    )
+    cvss_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cvss_vector: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    cvss_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    summary: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    details: Mapped[str | None] = mapped_column(Text, nullable=True)
+    affected_ranges: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    fixed_versions: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    references: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    modified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    scan = relationship(
+        "GitHubRepositoryVulnerabilityScan",
+        back_populates="findings",
+        foreign_keys=[scan_id],
+    )
+    dependency = relationship(
+        "GitHubRepositoryDependency",
+        foreign_keys=[dependency_id],
+    )
+    advisory = relationship(
+        "OsvAdvisory",
+        foreign_keys=[advisory_id],
+    )
+
+
+class GitHubRepositoryVulnerabilitySkipped(Base):
+    """Unresolved/unpinned dependency explicitly skipped from exact OSV vulnerability matching."""
+
+    __tablename__ = "github_repository_vulnerability_skipped"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["scan_id", "dependency_run_id", "sync_id", "repository_id", "owner_id"],
+            [
+                "github_repository_vulnerability_scans.id",
+                "github_repository_vulnerability_scans.dependency_run_id",
+                "github_repository_vulnerability_scans.sync_id",
+                "github_repository_vulnerability_scans.repository_id",
+                "github_repository_vulnerability_scans.owner_id",
+            ],
+            name="fk_gh_vuln_skipped_scan",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            [
+                "dependency_id",
+                "dependency_run_id",
+                "sync_id",
+                "repository_id",
+                "owner_id",
+            ],
+            [
+                "github_repository_dependencies.id",
+                "github_repository_dependencies.dependency_run_id",
+                "github_repository_dependencies.sync_id",
+                "github_repository_dependencies.repository_id",
+                "github_repository_dependencies.owner_id",
+            ],
+            name="fk_gh_vuln_skipped_dep",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint(
+            "scan_id",
+            "dependency_id",
+            name="uq_gh_vuln_skipped_scan_dep",
+        ),
+        Index("ix_gh_vuln_skipped_scan_reason", "scan_id", "skip_reason"),
+        Index("ix_gh_vuln_skipped_owner_repo", "owner_id", "repository_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    scan_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    dependency_run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False
+    )
+    sync_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    dependency_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False
+    )
+    ecosystem: Mapped[str] = mapped_column(String(32), nullable=False)
+    package_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    declared_requirement: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    resolved_version: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    version_source: Mapped[str] = mapped_column(String(32), nullable=False)
+    skip_reason: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    scan = relationship(
+        "GitHubRepositoryVulnerabilityScan",
+        back_populates="skipped_dependencies",
+        foreign_keys=[scan_id],
+    )
+    dependency = relationship(
+        "GitHubRepositoryDependency",
+        foreign_keys=[dependency_id],
     )

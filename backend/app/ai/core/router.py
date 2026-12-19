@@ -1,4 +1,7 @@
+import asyncio
 import contextlib
+import logging
+import threading
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -11,6 +14,7 @@ from app.ai.core.exceptions import (
     InvalidAIRequestError,
     ModelNotFoundError,
     ProviderNotConfiguredError,
+    ProviderTimeoutError,
     UnsupportedCapabilityError,
 )
 from app.ai.core.model_policy import TASK_PROFILE_MODEL_ORDER, ModelPolicyConfig
@@ -20,6 +24,57 @@ from app.ai.schemas.requests import AIGenerateRequest
 from app.ai.schemas.responses import AIGenerateResponse, AIUsageMetrics
 from app.ai.schemas.streaming import AIStreamEvent
 from app.ai.usage.tracker import AIUsageTracker
+
+logger = logging.getLogger("raiha.ai.router")
+
+
+class _ModelHealthTracker:
+    """Thread-safe cooldown tracker with exponential backoff for unhealthy/timed-out models."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cooldown_until: dict[tuple[str, str], float] = {}
+        self._failure_streak: dict[tuple[str, str], int] = {}
+
+    def record_failure(
+        self,
+        provider: str,
+        logical_id: str,
+        exc: AICoreError,
+        *,
+        base_cooldown_seconds: float,
+    ) -> None:
+        if base_cooldown_seconds <= 0:
+            return
+        key = (provider, logical_id)
+        with self._lock:
+            streak = self._failure_streak.get(key, 0) + 1
+            self._failure_streak[key] = streak
+            if isinstance(exc, ModelNotFoundError):
+                ttl = max(base_cooldown_seconds, 600.0)
+            elif exc.is_transient:
+                ttl = min(base_cooldown_seconds * (2 ** min(streak - 1, 3)), 600.0)
+            else:
+                self._failure_streak.pop(key, None)
+                return
+            self._cooldown_until[key] = time.monotonic() + ttl
+
+    def record_success(self, provider: str, logical_id: str) -> None:
+        key = (provider, logical_id)
+        with self._lock:
+            self._cooldown_until.pop(key, None)
+            self._failure_streak.pop(key, None)
+
+    def is_cooled_down(self, provider: str, logical_id: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            until = self._cooldown_until.get((provider, logical_id))
+            if until is None:
+                return False
+            if now >= until:
+                self._cooldown_until.pop((provider, logical_id), None)
+                return False
+            return True
 
 
 class ModelRouter:
@@ -39,6 +94,21 @@ class ModelRouter:
         self.policy = policy
         self.prompt_manager = prompt_manager or PromptManager()
         self.usage_tracker = usage_tracker or AIUsageTracker()
+        self._health = _ModelHealthTracker()
+
+    def _prioritize_healthy(
+        self, candidates: list[ModelDefinition]
+    ) -> list[ModelDefinition]:
+        if len(candidates) <= 1 or self.policy.model_cooldown_seconds <= 0:
+            return candidates
+        healthy: list[ModelDefinition] = []
+        cooled: list[ModelDefinition] = []
+        for entry in candidates:
+            if self._health.is_cooled_down(entry.provider, entry.logical_id):
+                cooled.append(entry)
+            else:
+                healthy.append(entry)
+        return [*healthy, *cooled]
 
     @staticmethod
     def _required_capabilities(
@@ -152,7 +222,7 @@ class ModelRouter:
                     f"No enabled model for provider '{provider.provider_id}' supports: {missing_names}.",
                     provider=provider.provider_id,
                 )
-            return eligible, False
+            return self._prioritize_healthy(eligible), False
 
         # 3. Profile / default routing across configured providers
         ordered_candidates: list[ModelDefinition] = []
@@ -211,7 +281,11 @@ class ModelRouter:
                 "No configured AI provider supports the requested task and capabilities."
             )
 
-        return ordered_candidates, self.policy.enable_fallback
+        return (
+            self._prioritize_healthy(ordered_candidates)
+            if self.policy.enable_fallback
+            else ordered_candidates
+        ), self.policy.enable_fallback
 
     def _prepare_request(
         self, request: AIGenerateRequest, candidate: ModelDefinition
@@ -245,34 +319,70 @@ class ModelRouter:
 
             provider = self.provider_registry.get(candidate.provider)
             prepared = self._prepare_request(request, candidate)
-            attempts = 1 + (
-                self.policy.max_transient_retries
-                if self.policy.max_transient_retries > 0
-                else 0
+            has_more_fallbacks = allow_fallback and (idx + 1 < len(candidates))
+            attempts = (
+                1
+                if has_more_fallbacks and self.policy.max_transient_retries == 0
+                else (
+                    1 + self.policy.max_transient_retries
+                    if self.policy.max_transient_retries > 0
+                    else 1
+                )
             )
+            attempt_timeout = None
+            if has_more_fallbacks and self.policy.interactive_attempt_timeout_seconds > 0:
+                attempt_timeout = (
+                    max(self.policy.interactive_attempt_timeout_seconds, 25.0)
+                    if request.structured_output is not None
+                    else self.policy.interactive_attempt_timeout_seconds
+                )
 
             for attempt in range(attempts):
                 started = time.perf_counter()
                 try:
                     if request.structured_output is not None:
-                        response = await provider.generate_structured(
+                        coro = provider.generate_structured(
                             prepared,
                             provider_model_id=candidate.provider_model_id,
                             request_id=req_id,
                         )
                     elif request.tools:
-                        response = await provider.generate_with_tools(
+                        coro = provider.generate_with_tools(
                             prepared,
                             provider_model_id=candidate.provider_model_id,
                             request_id=req_id,
                         )
                     else:
-                        response = await provider.generate(
+                        coro = provider.generate(
                             prepared,
                             provider_model_id=candidate.provider_model_id,
                             request_id=req_id,
                         )
 
+                    if attempt_timeout is not None:
+                        try:
+                            response = await asyncio.wait_for(coro, timeout=attempt_timeout)
+                        except asyncio.TimeoutError as tex:
+                            raise ProviderTimeoutError(
+                                f"{candidate.provider} model '{candidate.logical_id}' exceeded {attempt_timeout:.0f}s interactive timeout.",
+                                provider=candidate.provider,
+                                model=candidate.provider_model_id,
+                            ) from tex
+                    else:
+                        response = await coro
+
+                    self._health.record_success(candidate.provider, candidate.logical_id)
+                    logger.info(
+                        "ai_generate request_id=%s task=%s provider=%s model=%s latency_ms=%.1f in_tok=%s out_tok=%s fallbacks=%d status=success",
+                        req_id,
+                        request.task_type.value,
+                        candidate.provider,
+                        candidate.provider_model_id,
+                        response.latency_ms,
+                        response.usage.input_tokens,
+                        response.usage.output_tokens,
+                        idx,
+                    )
                     self.usage_tracker.record(
                         db,
                         user_id=user_id,
@@ -291,6 +401,23 @@ class ModelRouter:
                 except AICoreError as exc:
                     elapsed_ms = (time.perf_counter() - started) * 1000
                     last_error = exc
+                    self._health.record_failure(
+                        candidate.provider,
+                        candidate.logical_id,
+                        exc,
+                        base_cooldown_seconds=self.policy.model_cooldown_seconds,
+                    )
+                    logger.warning(
+                        "ai_generate request_id=%s task=%s provider=%s model=%s latency_ms=%.1f attempt=%d fallback_idx=%d error=%s",
+                        req_id,
+                        request.task_type.value,
+                        candidate.provider,
+                        candidate.provider_model_id,
+                        elapsed_ms,
+                        attempt,
+                        idx,
+                        exc.error_code,
+                    )
                     self.usage_tracker.record(
                         db,
                         user_id=user_id,
@@ -309,6 +436,9 @@ class ModelRouter:
                     )
                     if isinstance(exc, ModelNotFoundError) and allow_fallback and not request.model:
                         # Do not retry missing/retired model; advance to compatible fallback
+                        break
+                    if isinstance(exc, ProviderTimeoutError) and has_more_fallbacks:
+                        # Never burn a second full timeout on an already timed-out candidate when fallbacks exist
                         break
                     if exc.is_permanent or not exc.is_transient:
                         raise
@@ -348,8 +478,15 @@ class ModelRouter:
 
             provider = self.provider_registry.get(candidate.provider)
             prepared = self._prepare_request(request, candidate)
+            has_more_fallbacks = allow_fallback and (idx + 1 < len(candidates))
+            ttft_timeout = (
+                self.policy.interactive_attempt_timeout_seconds
+                if has_more_fallbacks and self.policy.interactive_attempt_timeout_seconds > 0
+                else None
+            )
             started = time.perf_counter()
             emitted_any_delta = False
+            ttft_ms: float | None = None
             final_usage = AIUsageMetrics()
 
             try:
@@ -360,14 +497,50 @@ class ModelRouter:
                         request_id=req_id,
                     )
                 ) as provider_stream:
-                    async for event in provider_stream:
+                    stream_iter = provider_stream.__aiter__()
+                    while True:
+                        try:
+                            if not emitted_any_delta and ttft_timeout is not None:
+                                remaining = ttft_timeout - (time.perf_counter() - started)
+                                if remaining <= 0.1:
+                                    raise asyncio.TimeoutError()
+                                event = await asyncio.wait_for(
+                                    stream_iter.__anext__(),
+                                    timeout=remaining,
+                                )
+                            else:
+                                event = await stream_iter.__anext__()
+                        except StopAsyncIteration:
+                            break
+                        except asyncio.TimeoutError as tex:
+                            raise ProviderTimeoutError(
+                                f"{candidate.provider} stream '{candidate.logical_id}' exceeded {ttft_timeout:.0f}s TTFT budget.",
+                                provider=candidate.provider,
+                                model=candidate.provider_model_id,
+                            ) from tex
+
                         if event.event == "content_delta":
-                            emitted_any_delta = True
+                            if not emitted_any_delta:
+                                emitted_any_delta = True
+                                ttft_ms = round((time.perf_counter() - started) * 1000, 1)
                         elif event.event == "usage" and event.usage is not None:
                             final_usage = event.usage
                         yield event
 
                 elapsed_ms = (time.perf_counter() - started) * 1000
+                self._health.record_success(candidate.provider, candidate.logical_id)
+                logger.info(
+                    "ai_stream request_id=%s task=%s provider=%s model=%s ttft_ms=%s latency_ms=%.1f in_tok=%s out_tok=%s fallbacks=%d status=success",
+                    req_id,
+                    request.task_type.value,
+                    candidate.provider,
+                    candidate.provider_model_id,
+                    ttft_ms,
+                    elapsed_ms,
+                    final_usage.input_tokens,
+                    final_usage.output_tokens,
+                    idx,
+                )
                 self.usage_tracker.record(
                     db,
                     user_id=user_id,
@@ -386,6 +559,22 @@ class ModelRouter:
             except AICoreError as exc:
                 elapsed_ms = (time.perf_counter() - started) * 1000
                 last_error = exc
+                self._health.record_failure(
+                    candidate.provider,
+                    candidate.logical_id,
+                    exc,
+                    base_cooldown_seconds=self.policy.model_cooldown_seconds,
+                )
+                logger.warning(
+                    "ai_stream request_id=%s task=%s provider=%s model=%s latency_ms=%.1f fallback_idx=%d error=%s",
+                    req_id,
+                    request.task_type.value,
+                    candidate.provider,
+                    candidate.provider_model_id,
+                    elapsed_ms,
+                    idx,
+                    exc.error_code,
+                )
                 self.usage_tracker.record(
                     db,
                     user_id=user_id,

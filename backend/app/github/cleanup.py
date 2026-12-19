@@ -120,10 +120,6 @@ class GitHubBlobCleanupManager:
         now_epoch: float | None = None,
     ) -> int:
         """Remove unreferenced storage artifacts strictly older than grace_seconds."""
-        repos_root = storage.root_dir / "github_repos"
-        if not repos_root.is_dir():
-            return 0
-
         current_epoch = now_epoch if now_epoch is not None else time.time()
         cutoff_epoch = current_epoch - max(1, grace_seconds)
         active_repo_ids = set(
@@ -135,56 +131,60 @@ class GitHubBlobCleanupManager:
         )
 
         removed = 0
-        for owner_dir in repos_root.iterdir():
-            if not owner_dir.is_dir():
+        for prefix_name in ("github_repos", "github_binary_assets"):
+            repos_root = storage.root_dir / prefix_name
+            if not repos_root.is_dir():
                 continue
-            for repo_dir in owner_dir.iterdir():
-                if not repo_dir.is_dir():
+            for owner_dir in repos_root.iterdir():
+                if not owner_dir.is_dir():
                     continue
-                try:
-                    repo_uuid = uuid.UUID(repo_dir.name)
-                except ValueError:
-                    repo_uuid = None
-                if repo_uuid is not None and repo_uuid in active_repo_ids:
-                    continue
-
-                for artifact in list(repo_dir.iterdir()):
-                    if not artifact.is_file():
+                for repo_dir in owner_dir.iterdir():
+                    if not repo_dir.is_dir():
                         continue
                     try:
-                        mtime = artifact.stat().st_mtime
-                    except OSError:
-                        continue
-                    if mtime >= cutoff_epoch:
+                        repo_uuid = uuid.UUID(repo_dir.name)
+                    except ValueError:
+                        repo_uuid = None
+                    if repo_uuid is not None and repo_uuid in active_repo_ids:
                         continue
 
-                    if artifact.name.startswith(".tmp_"):
+                    for artifact in list(repo_dir.iterdir()):
+                        if not artifact.is_file():
+                            continue
                         try:
-                            artifact.unlink(missing_ok=True)
-                            removed += 1
+                            mtime = artifact.stat().st_mtime
                         except OSError:
-                            pass
-                        continue
+                            continue
+                        if mtime >= cutoff_epoch:
+                            continue
 
-                    rel_key = artifact.relative_to(storage.root_dir).as_posix()
-                    if self._is_key_referenced(db, rel_key):
-                        continue
-                    has_pending_cleanup = bool(
-                        db.scalar(
-                            select(
-                                exists().where(
-                                    GitHubBlobCleanupTask.storage_key == rel_key,
-                                    GitHubBlobCleanupTask.status == "pending",
+                        if artifact.name.startswith(".tmp_"):
+                            try:
+                                artifact.unlink(missing_ok=True)
+                                removed += 1
+                            except OSError:
+                                pass
+                            continue
+
+                        rel_key = artifact.relative_to(storage.root_dir).as_posix()
+                        if self._is_key_referenced(db, rel_key):
+                            continue
+                        has_pending_cleanup = bool(
+                            db.scalar(
+                                select(
+                                    exists().where(
+                                        GitHubBlobCleanupTask.storage_key == rel_key,
+                                        GitHubBlobCleanupTask.status == "pending",
+                                    )
                                 )
                             )
                         )
-                    )
-                    if has_pending_cleanup:
-                        continue
-                    try:
-                        storage.delete(rel_key)
-                        removed += 1
-                    except StorageError:
-                        pass
+                        if has_pending_cleanup:
+                            continue
+                        try:
+                            storage.delete(rel_key)
+                            removed += 1
+                        except StorageError:
+                            pass
 
         return removed

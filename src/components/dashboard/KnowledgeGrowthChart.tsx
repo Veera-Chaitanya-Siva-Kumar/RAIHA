@@ -74,11 +74,16 @@ export function KnowledgeGrowthChart() {
   const yMax = Math.max(4, documentsTotal + 1);
 
   return (
-    <Card className="flex h-full flex-col p-5">
+    <Card variant="glass" className="flex h-full flex-col p-5">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-          Document Corpus Growth
-        </h2>
+        <div>
+          <h2 className="text-[15px] font-semibold text-[var(--text-strong)]">
+            Document Corpus Growth
+          </h2>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            Cumulative PostgreSQL workspace ingestion
+          </p>
+        </div>
 
         <Dropdown
           size="sm"
@@ -92,9 +97,9 @@ export function KnowledgeGrowthChart() {
         />
       </div>
 
-      <div className="relative h-[185px] w-full flex-1">
-        <div className="pointer-events-none absolute right-2 top-1 z-10 rounded-md border border-[var(--border-default)] bg-[var(--bg-surface)]/95 px-2.5 py-1 text-center shadow-md">
-          <p className="text-[12px] font-semibold leading-tight text-[var(--text-primary)]">
+      <div className="relative h-[190px] w-full flex-1">
+        <div className="pointer-events-none absolute right-2 top-1 z-10 rounded-lg border border-[var(--cosmic-rim-border)] bg-[var(--cosmic-glass-bg)] px-2.5 py-1 text-center backdrop-blur-sm">
+          <p className="text-[12px] font-semibold leading-tight tabular-nums text-[var(--text-strong)]">
             {documentsTotal}
           </p>
           <p className="text-[9.5px] leading-tight text-[var(--text-muted)]">Docs</p>

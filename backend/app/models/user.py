@@ -56,3 +56,9 @@ class User(Base):
     github_repositories = relationship(
         "GitHubRepository", back_populates="owner", cascade="all, delete-orphan"
     )
+    agents = relationship(
+        "Agent", back_populates="owner", cascade="all, delete-orphan"
+    )
+    reports = relationship(
+        "Report", back_populates="owner", cascade="all, delete-orphan"
+    )

@@ -124,17 +124,39 @@ def test_raw_path_validation_and_eligibility_policy():
         ).skip_reason
         == "oversize"
     )
+    # Supported lockfile is prioritized and bounded by max_lockfile_bytes; unsupported lockfiles stay skipped
+    pkg_lock = evaluate_pre_fetch_eligibility(
+        GitHubTreeEntry(path="package-lock.json", mode="100644", entry_type="blob", sha="s9", size=5000),
+        max_file_bytes=262_144,
+        retrieve_lockfiles=True,
+        max_lockfile_bytes=1_048_576,
+    )
+    assert pkg_lock.eligible is True
+    assert pkg_lock.is_lockfile is True
+    assert pkg_lock.priority_tier == 0
+    assert pkg_lock.max_bytes == 1_048_576
+
     assert (
         evaluate_pre_fetch_eligibility(
-            GitHubTreeEntry(path="package-lock.json", mode="100644", entry_type="blob", sha="s9", size=5000),
+            GitHubTreeEntry(path="yarn.lock", mode="100644", entry_type="blob", sha="s9b", size=5000),
             max_file_bytes=262_144,
+            retrieve_lockfiles=True,
+            max_lockfile_bytes=1_048_576,
         ).skip_reason
         == "lock_file"
     )
+    logo_eligible = evaluate_pre_fetch_eligibility(
+        GitHubTreeEntry(path="logo.png", mode="100644", entry_type="blob", sha="s10", size=5000),
+        max_file_bytes=262_144,
+    )
+    assert logo_eligible.eligible is True
+    assert logo_eligible.is_binary is True
+    assert logo_eligible.priority_tier == 2
     assert (
         evaluate_pre_fetch_eligibility(
             GitHubTreeEntry(path="logo.png", mode="100644", entry_type="blob", sha="s10", size=5000),
             max_file_bytes=262_144,
+            retrieve_binary_assets=False,
         ).skip_reason
         == "binary_file"
     )
@@ -158,9 +180,22 @@ def test_strict_utf8_and_bom_encoding_rejects_lossy_and_binary():
     bad_utf8 = strict_decode_text_bytes(b"secret=\xff\xfe\xfd")
     assert bad_utf8.ok is False and bad_utf8.skip_reason == "unsupported_encoding"
 
-    # UTF-16 BOM rejected explicitly
-    utf16 = strict_decode_text_bytes(b"\xff\xfep\x00r\x00i\x00n\x00t\x00")
-    assert utf16.ok is False and utf16.skip_reason == "unsupported_encoding"
+    # UTF-16 LE/BE and UTF-32 LE/BE with BOM decode strictly
+    utf16_le = strict_decode_text_bytes(b"\xff\xfe" + "print('unicode')".encode("utf-16-le"))
+    assert utf16_le.ok is True and utf16_le.encoding == "utf-16-le" and utf16_le.text == "print('unicode')"
+
+    utf16_be = strict_decode_text_bytes(b"\xfe\xff" + "key = 'value'".encode("utf-16-be"))
+    assert utf16_be.ok is True and utf16_be.encoding == "utf-16-be" and utf16_be.text == "key = 'value'"
+
+    utf32_le = strict_decode_text_bytes(b"\xff\xfe\x00\x00" + "raiha".encode("utf-32-le"))
+    assert utf32_le.ok is True and utf32_le.encoding == "utf-32-le" and utf32_le.text == "raiha"
+
+    utf32_be = strict_decode_text_bytes(b"\x00\x00\xfe\xff" + "raiha".encode("utf-32-be"))
+    assert utf32_be.ok is True and utf32_be.encoding == "utf-32-be" and utf32_be.text == "raiha"
+
+    # Corrupt odd-length UTF-16 BOM fails closed
+    bad_utf16 = strict_decode_text_bytes(b"\xff\xfe\x61")
+    assert bad_utf16.ok is False and bad_utf16.skip_reason == "unsupported_encoding"
 
     # Disguised binary containing NUL bytes
     nul_bin = strict_decode_text_bytes(b"#!/usr/bin/env python\x00\x01\x02")
@@ -206,6 +241,52 @@ def test_isolated_secret_scanner_redacts_multiple_and_preserves_placeholders():
         joined_findings = repr([f.to_dict() for f in outcome.findings])
         assert "Sup3rS3cretDBPass!" not in joined_findings
         assert "ghp_AlphaBeta" not in joined_findings
+    finally:
+        scanner.close()
+
+
+def test_secret_scanner_avoids_code_syntax_and_uri_placeholder_false_positives():
+    sample = "\n".join(
+        [
+            "# Template URI placeholders in .env.example / README.md must pass safely",
+            "MONGO_URI=mongodb+srv://<username>:<password>@cluster0.example.mongodb.net/app",
+            "POSTGRES_URI=postgresql://app:${DB_PASSWORD}@localhost:5432/app",
+            "JWT_SECRET=your_super_secret_jwt_key_change_in_production",
+            "DATABASE_SECRET=my_local_placeholder_jwt_secret_key",
+            "# TypeScript & Python code syntax/annotations must NOT be quarantined as secrets",
+            "type TokenProvider = () => string | null;",
+            "type RefreshHandler = () => Promise<string | null>;",
+            "refreshAccessToken: RefreshHandler;",
+            "def __init__(self, *, api_key: str | None = None, client = None) -> None:",
+            "    self._api_key = api_key",
+            "    jwt_secret_key = _BASE_JWT",
+            "    jwt_token = settings.jwt_secret_key",
+            '    json_payload = {"refresh_token": new_tokens["refresh_token"]}',
+            "const schema = { password: { type: String, required: true } };",
+            "# Real unquoted .env secret with digits MUST still be redacted",
+            "LIVE_UNQUOTED_SECRET=prod_token_9876543210_xyz",
+        ]
+    )
+
+    scanner = IsolatedSecretScannerExecutor(timeout_seconds=5.0, max_line_length=16_384)
+    try:
+        outcome = scanner.scan_and_verify(sample)
+        assert outcome.redaction_status == "redacted"
+        assert outcome.redactions_count == 1
+        assert "[REDACTED_SECRET:SECRET_ASSIGNMENT]" in outcome.sanitized_text
+        assert "prod_token_9876543210_xyz" not in outcome.sanitized_text
+        assert "<password>" in outcome.sanitized_text
+        assert "api_key: str | None" in outcome.sanitized_text
+        assert "refreshAccessToken: RefreshHandler" in outcome.sanitized_text
+        assert "jwt_secret_key = _BASE_JWT" in outcome.sanitized_text
+
+        # Real DB URI credentials MUST still fail closed in independent sweep
+        with pytest.raises(GitHubSecretRedactionError):
+            RedactionVerifier.verify(
+                sanitized_text="DB=postgresql://admin:RealS3cretPass99!@db.internal:5432/prod",
+                findings=[],
+                transient_secrets=[],
+            )
     finally:
         scanner.close()
 
@@ -377,3 +458,49 @@ def test_budget_coordinator_concurrent_release_and_no_double_release():
         assert b2.consumed_files == 0
 
     asyncio.run(_exercise())
+
+
+def test_repeated_confirmed_secret_literal_redacted_across_file():
+    from app.github.secret_scanner import IsolatedSecretScannerExecutor, RedactionVerifier
+
+    sample = "\n".join(
+        [
+            'client_secret = "SyntheticTestSecretValue_12345"',
+            'GITHUB_PAT = "ghp_SyntheticAlphaBeta123456789012"',
+            'assert "SyntheticTestSecretValue_12345" in output',
+            'assert "ghp_SyntheticAlphaBeta123456789012" not in output',
+        ]
+    )
+    executor = IsolatedSecretScannerExecutor(
+        timeout_seconds=3.0,
+        startup_timeout_seconds=10.0,
+    )
+    try:
+        outcome = executor.scan_and_verify(sample)
+        assert outcome.redaction_status == "redacted"
+        assert outcome.redactions_count >= 4
+        assert "SyntheticTestSecretValue_12345" not in outcome.sanitized_text
+        assert "ghp_SyntheticAlphaBeta123456789012" not in outcome.sanitized_text
+        # RedactionVerifier explicitly passes on the clean sanitized text
+        RedactionVerifier.verify(
+            sanitized_text=outcome.sanitized_text,
+            findings=[f.to_dict() for f in outcome.findings],
+            transient_secrets=[
+                "SyntheticTestSecretValue_12345",
+                "ghp_SyntheticAlphaBeta123456789012",
+            ],
+        )
+    finally:
+        executor.close()
+
+
+def test_redaction_verifier_still_rejects_unredacted_leaks():
+    from app.github.secret_scanner import RedactionVerifier
+
+    raw = 'token = "ghp_StillLeakingToken1234567890123456"'
+    with pytest.raises(GitHubSecretRedactionError):
+        RedactionVerifier.verify(
+            sanitized_text=raw,
+            findings=[],
+            transient_secrets=["ghp_StillLeakingToken1234567890123456"],
+        )

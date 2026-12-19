@@ -41,13 +41,20 @@ def clean_database(test_engine):
     with test_engine.begin() as conn:
         conn.execute(
             text(
-                "TRUNCATE TABLE github_repository_file_classifications, "
+                "TRUNCATE TABLE github_repository_vulnerability_skipped, "
+                "github_repository_vulnerability_findings, "
+                "github_repository_vulnerability_scans, "
+                "osv_package_version_advisories, osv_package_version_cache, osv_advisories, "
+                "github_repository_dependency_edges, "
+                "github_repository_dependencies, github_repository_dependency_runs, "
+                "github_repository_file_classifications, "
                 "github_repository_classification_runs, "
                 "github_blob_cleanup_tasks, github_repository_files, "
                 "github_repository_syncs, github_sync_jobs, github_repositories, "
                 "github_connections, github_oauth_states, "
                 "vector_cleanup_tasks, document_chunks, document_extractions, document_processing_jobs, "
-                "ai_usage_logs, documents, projects, refresh_tokens, users RESTART IDENTITY CASCADE"
+                "team_audit_logs, team_invitations, team_members, teams, user_settings, "
+                "agent_messages, agent_conversations, agent_executions, agents, report_documents, reports, ai_usage_logs, documents, projects, refresh_tokens, users RESTART IDENTITY CASCADE"
             )
         )
 

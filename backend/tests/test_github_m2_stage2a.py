@@ -461,10 +461,12 @@ def test_bfs_truncated_fallback_and_empty_repo(stage2a_harness):
     assert worker.run_once() is True
 
     st = client.get(f"/api/v1/github/repositories/{repo_id}/sync-status", headers=headers).json()
-    assert st["sync_status"] == "partially_completed"
-    assert st["latest_job"]["status"] == "partially_completed"
+    assert st["sync_status"] == "failed"
+    assert st["latest_job"]["status"] == "failed"
+    assert st["latest_job"]["error_code"] == "GIT_TREE_TRUNCATED"
 
     hist = client.get(f"/api/v1/github/repositories/{repo_id}/sync-history", headers=headers).json()
+    assert hist["items"][0]["status"] == "failed"
     assert hist["items"][0]["tree_truncated"] is True
     assert hist["items"][0]["truncation_strategy"] == "bfs_fallback"
     assert hist["items"][0]["partial_reasons"] == ["GIT_TREE_TRUNCATED"]

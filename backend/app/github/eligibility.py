@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import mimetypes
 import posixpath
 from dataclasses import dataclass
 
@@ -31,22 +32,31 @@ DEFAULT_EXCLUDED_DIR_NAMES = frozenset(
     }
 )
 
-_LOCKFILE_NAMES = frozenset(
+SUPPORTED_LOCKFILE_NAMES = frozenset(
     {
         "package-lock.json",
+        "poetry.lock",
+        "uv.lock",
+        "pipfile.lock",
+        "cargo.lock",
+        "composer.lock",
+        "go.sum",
+        "gradle.lockfile",
+        "packages.lock.json",
+    }
+)
+
+_UNSUPPORTED_LOCKFILE_NAMES = frozenset(
+    {
         "pnpm-lock.yaml",
         "yarn.lock",
-        "poetry.lock",
-        "pipfile.lock",
-        "uv.lock",
-        "cargo.lock",
-        "go.sum",
-        "composer.lock",
         "gemfile.lock",
         "shrinkwrap.yaml",
         "flake.lock",
     }
 )
+
+_LOCKFILE_NAMES = SUPPORTED_LOCKFILE_NAMES | _UNSUPPORTED_LOCKFILE_NAMES
 
 _BINARY_EXTENSIONS = frozenset(
     {
@@ -58,6 +68,8 @@ _BINARY_EXTENSIONS = frozenset(
         ".ico",
         ".bmp",
         ".tiff",
+        ".tif",
+        ".avif",
         ".woff",
         ".woff2",
         ".ttf",
@@ -68,6 +80,7 @@ _BINARY_EXTENSIONS = frozenset(
         ".wav",
         ".avi",
         ".mov",
+        ".webm",
         ".pdf",
         ".doc",
         ".docx",
@@ -104,6 +117,42 @@ _BINARY_EXTENSIONS = frozenset(
         ".pkl",
     }
 )
+
+_EXPLICIT_MIME_MAP: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".bmp": "image/bmp",
+    ".tiff": "image/tiff",
+    ".tif": "image/tiff",
+    ".avif": "image/avif",
+    ".svg": "image/svg+xml",
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".doc": "application/msword",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".xls": "application/vnd.ms-excel",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".ppt": "application/vnd.ms-powerpoint",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".ttf": "font/ttf",
+    ".otf": "font/otf",
+    ".zip": "application/zip",
+    ".wasm": "application/wasm",
+}
+
+
+def mime_content_type_for_path(path: str) -> str:
+    """Return a deterministic MIME content type for binary/asset metadata."""
+    _, ext = posixpath.splitext(path.lower())
+    if ext in _EXPLICIT_MIME_MAP:
+        return _EXPLICIT_MIME_MAP[ext]
+    guessed, _ = mimetypes.guess_type(path)
+    return guessed or "application/octet-stream"
 
 _SENSITIVE_FILENAMES = frozenset(
     {
@@ -157,6 +206,8 @@ class EligibilityDecision:
     is_binary: bool = False
     is_symlink: bool = False
     is_submodule: bool = False
+    is_lockfile: bool = False
+    max_bytes: int | None = None
     skip_reason: str | None = None
     redaction_status: str = "not_applicable"
 
@@ -206,6 +257,10 @@ def evaluate_pre_fetch_eligibility(
     entry: GitHubTreeEntry,
     *,
     max_file_bytes: int,
+    retrieve_lockfiles: bool = True,
+    max_lockfile_bytes: int | None = None,
+    retrieve_binary_assets: bool = True,
+    max_binary_bytes: int | None = None,
 ) -> EligibilityDecision:
     """Apply Stage 2B security and eligibility rules prior to retrieving blob bytes."""
     validated_path = validate_raw_git_path(entry.path)
@@ -262,22 +317,68 @@ def evaluate_pre_fetch_eligibility(
             redaction_status="blocked",
         )
 
-    if filename_lower in _LOCKFILE_NAMES:
+    if filename_lower in SUPPORTED_LOCKFILE_NAMES:
+        if not retrieve_lockfiles:
+            return EligibilityDecision(
+                eligible=False,
+                normalized_path=validated_path,
+                priority_tier=99,
+                is_lockfile=True,
+                skip_reason="lock_file",
+            )
+        effective_limit = max_lockfile_bytes if max_lockfile_bytes is not None else max_file_bytes
+        if entry.size is not None and entry.size > effective_limit:
+            return EligibilityDecision(
+                eligible=False,
+                normalized_path=validated_path,
+                priority_tier=99,
+                is_lockfile=True,
+                skip_reason="oversize",
+            )
+        return EligibilityDecision(
+            eligible=True,
+            normalized_path=validated_path,
+            priority_tier=0,
+            is_lockfile=True,
+            max_bytes=effective_limit,
+        )
+
+    if filename_lower in _UNSUPPORTED_LOCKFILE_NAMES:
         return EligibilityDecision(
             eligible=False,
             normalized_path=validated_path,
             priority_tier=99,
+            is_lockfile=True,
             skip_reason="lock_file",
         )
 
     _, ext = posixpath.splitext(filename_lower)
     if ext in _BINARY_EXTENSIONS:
+        if not retrieve_binary_assets:
+            return EligibilityDecision(
+                eligible=False,
+                normalized_path=validated_path,
+                priority_tier=99,
+                is_binary=True,
+                skip_reason="binary_file",
+            )
+        effective_binary_limit = (
+            max_binary_bytes if max_binary_bytes is not None else max_file_bytes
+        )
+        if entry.size is not None and entry.size > effective_binary_limit:
+            return EligibilityDecision(
+                eligible=False,
+                normalized_path=validated_path,
+                priority_tier=99,
+                is_binary=True,
+                skip_reason="oversize",
+            )
         return EligibilityDecision(
-            eligible=False,
+            eligible=True,
             normalized_path=validated_path,
-            priority_tier=99,
+            priority_tier=2,
             is_binary=True,
-            skip_reason="binary_file",
+            max_bytes=effective_binary_limit,
         )
 
     if filename_lower.endswith((".min.js", ".min.css", ".bundle.js", ".bundle.css", ".map")):
@@ -313,34 +414,50 @@ def evaluate_pre_fetch_eligibility(
 
 
 def strict_decode_text_bytes(raw_bytes: bytes) -> DecodedSourceResult:
-    """Strictly decode UTF-8 / UTF-8-BOM text; fail closed on binary bytes or malformed UTF-8."""
+    """Strictly decode supported Unicode text (UTF-8, UTF-8-BOM, UTF-16/32 BOM); fail closed on binaries/corrupt encodings."""
     if not raw_bytes:
         return DecodedSourceResult(ok=True, text="", encoding="utf-8")
 
-    # Reject UTF-16 / UTF-32 BOMs explicitly as unsupported encodings
-    if raw_bytes.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff", b"\xff\xfe", b"\xfe\xff")):
-        return DecodedSourceResult(
-            ok=False,
-            is_binary=False,
-            skip_reason="unsupported_encoding",
-        )
+    encoding = "utf-8"
+    decode_codec = "utf-8"
+    payload = raw_bytes
+    bom_unicode = False
 
-    # NUL byte check in leading 8 KiB detects disguised binaries
-    if b"\x00" in raw_bytes[:8192]:
+    if raw_bytes.startswith(b"\xff\xfe\x00\x00"):
+        encoding = "utf-32-le"
+        decode_codec = "utf-32-le"
+        payload = raw_bytes[4:]
+        bom_unicode = True
+    elif raw_bytes.startswith(b"\x00\x00\xfe\xff"):
+        encoding = "utf-32-be"
+        decode_codec = "utf-32-be"
+        payload = raw_bytes[4:]
+        bom_unicode = True
+    elif raw_bytes.startswith(b"\xff\xfe"):
+        encoding = "utf-16-le"
+        decode_codec = "utf-16-le"
+        payload = raw_bytes[2:]
+        bom_unicode = True
+    elif raw_bytes.startswith(b"\xfe\xff"):
+        encoding = "utf-16-be"
+        decode_codec = "utf-16-be"
+        payload = raw_bytes[2:]
+        bom_unicode = True
+    elif raw_bytes.startswith(b"\xef\xbb\xbf"):
+        encoding = "utf-8-bom"
+        decode_codec = "utf-8"
+        payload = raw_bytes[3:]
+
+    # NUL byte check in leading 8 KiB detects disguised binaries (skip for BOM UTF-16/UTF-32)
+    if not bom_unicode and b"\x00" in raw_bytes[:8192]:
         return DecodedSourceResult(
             ok=False,
             is_binary=True,
             skip_reason="binary_content",
         )
 
-    encoding = "utf-8"
-    payload = raw_bytes
-    if raw_bytes.startswith(b"\xef\xbb\xbf"):
-        encoding = "utf-8-bom"
-        payload = raw_bytes[3:]
-
     try:
-        decoded = payload.decode("utf-8", errors="strict")
+        decoded = payload.decode(decode_codec, errors="strict")
     except UnicodeDecodeError:
         return DecodedSourceResult(
             ok=False,

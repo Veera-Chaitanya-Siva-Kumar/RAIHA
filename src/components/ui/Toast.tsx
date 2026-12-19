@@ -31,8 +31,12 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
             key={toast.id}
             role="status"
             data-toast-item
-            className="flex items-start gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--bg-card)] p-3.5 shadow-2xl"
+            className="cosmic-card cosmic-modal-enter relative flex items-start gap-3 overflow-hidden rounded-xl border border-[var(--cosmic-rim-hover)] p-3.5 backdrop-blur-xl"
           >
+            <span
+              aria-hidden="true"
+              className="cosmic-specular-edge pointer-events-none absolute inset-x-4 top-0 h-px opacity-75"
+            />
             <div className="mt-0.5">{icon}</div>
             <div className="flex-1 min-w-0">
               <p className="text-[13px] font-medium text-[var(--text-primary)]">{toast.title}</p>
@@ -44,7 +48,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
               type="button"
               onClick={() => onDismiss(toast.id)}
               aria-label="Dismiss notification"
-              className="rounded p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="rounded p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-active)] cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>

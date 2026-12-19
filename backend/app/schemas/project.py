@@ -39,6 +39,8 @@ class ProjectResponse(BaseModel):
     name: str
     description: str | None
     owner_id: uuid.UUID
+    status: str = "active"
+    document_count: int = 0
     created_at: datetime
     updated_at: datetime
 

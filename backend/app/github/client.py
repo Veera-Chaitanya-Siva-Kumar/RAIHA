@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
 import logging
+import random
 import re
 import time
 from collections import OrderedDict
@@ -147,6 +149,9 @@ class AsyncGitHubClient:
         oauth_base_url: str = "https://github.com",
         timeout_seconds: float = 20.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        http_max_retries: int = 3,
+        http_retry_base_seconds: float = 0.4,
+        http_retry_max_sleep_seconds: float = 8.0,
     ) -> None:
         clean_api = api_base_url.rstrip("/")
         clean_oauth = oauth_base_url.rstrip("/")
@@ -156,7 +161,65 @@ class AsyncGitHubClient:
         self.oauth_base_url = clean_oauth
         self.timeout_seconds = timeout_seconds
         self._transport = transport
+        self.http_max_retries = max(0, int(http_max_retries))
+        self.http_retry_base_seconds = max(0.01, float(http_retry_base_seconds))
+        self.http_retry_max_sleep_seconds = max(0.05, float(http_retry_max_sleep_seconds))
         self._etag_cache = _BoundedETagCache()
+
+    async def _run_with_http_retry(
+        self,
+        op_factory,
+        *,
+        context: str,
+    ):
+        for attempt in range(self.http_max_retries + 1):
+            try:
+                return await op_factory()
+            except GitHubRateLimitError as exc:
+                if (
+                    attempt >= self.http_max_retries
+                    or exc.retry_after_seconds is None
+                    or exc.retry_after_seconds > 10
+                ):
+                    raise
+                delay = min(
+                    self.http_retry_max_sleep_seconds,
+                    max(
+                        float(exc.retry_after_seconds),
+                        self.http_retry_base_seconds * (2**attempt),
+                    )
+                    * random.uniform(0.85, 1.25),
+                )
+                logger.info(
+                    "GitHub rate limit short retry (context=%s, attempt=%d/%d, delay=%.2fs)",
+                    context,
+                    attempt + 1,
+                    self.http_max_retries,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+            except GitHubUpstreamError as exc:
+                retryable = exc.code in (
+                    "GITHUB_TIMEOUT",
+                    "GITHUB_CONNECTION_ERROR",
+                ) or exc.status_code in (500, 502, 503, 504)
+                if not retryable or attempt >= self.http_max_retries:
+                    raise
+                delay = min(
+                    self.http_retry_max_sleep_seconds,
+                    self.http_retry_base_seconds
+                    * (2**attempt)
+                    * random.uniform(0.5, 1.5),
+                )
+                logger.info(
+                    "GitHub transient error retry (context=%s, code=%s, attempt=%d/%d, delay=%.2fs)",
+                    context,
+                    exc.code,
+                    attempt + 1,
+                    self.http_max_retries,
+                    delay,
+                )
+                await asyncio.sleep(delay)
 
     def _new_client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -273,33 +336,36 @@ class AsyncGitHubClient:
         if cached is not None:
             headers["If-None-Match"] = cached[0]
 
-        try:
-            async with self._new_client() as client:
-                response = await client.get(url, params=params, headers=headers)
-        except httpx.TimeoutException as exc:
-            raise GitHubUpstreamError(
-                "Timed out communicating with GitHub API.",
-                status_code=504,
-                code="GITHUB_TIMEOUT",
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise GitHubUpstreamError(
-                "Unable to reach GitHub API.",
-                status_code=503,
-                code="GITHUB_CONNECTION_ERROR",
-            ) from exc
+        async def _once() -> tuple[Any, httpx.Headers]:
+            try:
+                async with self._new_client() as client:
+                    response = await client.get(url, params=params, headers=headers)
+            except httpx.TimeoutException as exc:
+                raise GitHubUpstreamError(
+                    "Timed out communicating with GitHub API.",
+                    status_code=504,
+                    code="GITHUB_TIMEOUT",
+                ) from exc
+            except httpx.HTTPError as exc:
+                raise GitHubUpstreamError(
+                    "Unable to reach GitHub API.",
+                    status_code=503,
+                    code="GITHUB_CONNECTION_ERROR",
+                ) from exc
 
-        if response.status_code == 304 and cached is not None:
-            return cached[1], response.headers
+            if response.status_code == 304 and cached is not None:
+                return cached[1], response.headers
 
-        if response.status_code >= 400:
-            self._raise_for_api_error(response, context=path)
+            if response.status_code >= 400:
+                self._raise_for_api_error(response, context=path)
 
-        data = response.json()
-        etag = response.headers.get("etag")
-        if use_etag and etag:
-            self._etag_cache.set(access_token, cache_key_url, etag, data)
-        return data, response.headers
+            data = response.json()
+            etag = response.headers.get("etag")
+            if use_etag and etag:
+                self._etag_cache.set(access_token, cache_key_url, etag, data)
+            return data, response.headers
+
+        return await self._run_with_http_retry(_once, context=path)
 
     async def exchange_code_for_tokens(
         self,
@@ -606,88 +672,90 @@ class AsyncGitHubClient:
         # Account for Base64 4/3 expansion, GitHub 60-char line breaks, and JSON envelope
         max_http_bytes = ((max_file_bytes * 4) // 3) + (max_file_bytes // 45) + 4096
 
-        buf = bytearray()
-        try:
-            async with self._new_client() as client:
-                async with client.stream("GET", url, headers=headers) as response:
-                    if response.status_code >= 400:
-                        err_buf = bytearray()
-                        async for err_chunk in response.aiter_bytes(chunk_size=4096):
-                            err_buf.extend(err_chunk[: max(0, 8192 - len(err_buf))])
-                            if len(err_buf) >= 8192:
-                                break
-                        # Build lightweight buffered Response so _raise_for_api_error reads bounded body cleanly
-                        bounded_resp = httpx.Response(
-                            status_code=response.status_code,
-                            headers=response.headers,
-                            content=bytes(err_buf),
-                        )
-                        self._raise_for_api_error(bounded_resp, context="/git/blobs")
+        async def _fetch_blob_once() -> GitHubBlobResult:
+            buf = bytearray()
+            try:
+                async with self._new_client() as client:
+                    async with client.stream("GET", url, headers=headers) as response:
+                        if response.status_code >= 400:
+                            err_buf = bytearray()
+                            async for err_chunk in response.aiter_bytes(chunk_size=4096):
+                                err_buf.extend(err_chunk[: max(0, 8192 - len(err_buf))])
+                                if len(err_buf) >= 8192:
+                                    break
+                            bounded_resp = httpx.Response(
+                                status_code=response.status_code,
+                                headers=response.headers,
+                                content=bytes(err_buf),
+                            )
+                            self._raise_for_api_error(bounded_resp, context="/git/blobs")
 
-                    content_len_raw = response.headers.get("content-length")
-                    if content_len_raw and content_len_raw.isdigit():
-                        if int(content_len_raw) > max_http_bytes:
-                            raise GitHubBlobTooLargeError()
+                        content_len_raw = response.headers.get("content-length")
+                        if content_len_raw and content_len_raw.isdigit():
+                            if int(content_len_raw) > max_http_bytes:
+                                raise GitHubBlobTooLargeError()
 
-                    async for chunk in response.aiter_bytes(chunk_size=16_384):
-                        if len(buf) + len(chunk) > max_http_bytes:
-                            raise GitHubBlobTooLargeError()
-                        buf.extend(chunk)
-        except GitHubBlobTooLargeError:
-            raise
-        except httpx.TimeoutException as exc:
-            raise GitHubUpstreamError(
-                "Timed out retrieving GitHub blob.",
-                status_code=504,
-                code="GITHUB_TIMEOUT",
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise GitHubUpstreamError(
-                "Unable to reach GitHub blob API.",
-                status_code=503,
-                code="GITHUB_CONNECTION_ERROR",
-            ) from exc
+                        async for chunk in response.aiter_bytes(chunk_size=16_384):
+                            if len(buf) + len(chunk) > max_http_bytes:
+                                raise GitHubBlobTooLargeError()
+                            buf.extend(chunk)
+            except GitHubBlobTooLargeError:
+                raise
+            except httpx.TimeoutException as exc:
+                raise GitHubUpstreamError(
+                    "Timed out retrieving GitHub blob.",
+                    status_code=504,
+                    code="GITHUB_TIMEOUT",
+                ) from exc
+            except httpx.HTTPError as exc:
+                raise GitHubUpstreamError(
+                    "Unable to reach GitHub blob API.",
+                    status_code=503,
+                    code="GITHUB_CONNECTION_ERROR",
+                ) from exc
 
-        try:
-            payload = json.loads(buf.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise GitHubUpstreamError(
-                "GitHub returned an invalid JSON blob response.",
-                status_code=502,
-                code="GITHUB_INVALID_BLOB",
-            ) from exc
-        finally:
-            buf.clear()
+            try:
+                payload = json.loads(buf.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise GitHubUpstreamError(
+                    "GitHub returned an invalid JSON blob response.",
+                    status_code=502,
+                    code="GITHUB_INVALID_BLOB",
+                ) from exc
+            finally:
+                buf.clear()
 
-        if not isinstance(payload, dict) or payload.get("encoding") != "base64":
-            raise GitHubUpstreamError(
-                "Unsupported Git blob encoding returned by GitHub API.",
-                status_code=502,
-                code="GITHUB_INVALID_BLOB",
+            if not isinstance(payload, dict) or payload.get("encoding") != "base64":
+                raise GitHubUpstreamError(
+                    "Unsupported Git blob encoding returned by GitHub API.",
+                    status_code=502,
+                    code="GITHUB_INVALID_BLOB",
+                )
+
+            raw_b64 = payload.get("content")
+            if not isinstance(raw_b64, str):
+                raise GitHubUpstreamError(
+                    "Missing base64 content in Git blob payload.",
+                    status_code=502,
+                    code="GITHUB_INVALID_BLOB",
+                )
+
+            try:
+                compact_b64 = "".join(raw_b64.split())
+                decoded = base64.b64decode(compact_b64, validate=True)
+            except Exception as exc:
+                raise GitHubUpstreamError(
+                    "Malformed base64 content in Git blob response.",
+                    status_code=502,
+                    code="GITHUB_INVALID_BLOB",
+                ) from exc
+
+            if len(decoded) > max_file_bytes:
+                raise GitHubBlobTooLargeError()
+
+            return GitHubBlobResult(
+                sha=str(payload.get("sha") or blob_sha),
+                content_bytes=decoded,
             )
 
-        raw_b64 = payload.get("content")
-        if not isinstance(raw_b64, str):
-            raise GitHubUpstreamError(
-                "Missing base64 content in Git blob payload.",
-                status_code=502,
-                code="GITHUB_INVALID_BLOB",
-            )
-
-        try:
-            compact_b64 = "".join(raw_b64.split())
-            decoded = base64.b64decode(compact_b64, validate=True)
-        except Exception as exc:
-            raise GitHubUpstreamError(
-                "Malformed base64 content in Git blob response.",
-                status_code=502,
-                code="GITHUB_INVALID_BLOB",
-            ) from exc
-
-        if len(decoded) > max_file_bytes:
-            raise GitHubBlobTooLargeError()
-
-        return GitHubBlobResult(
-            sha=str(payload.get("sha") or blob_sha),
-            content_bytes=decoded,
-        )
+        return await self._run_with_http_retry(_fetch_blob_once, context="/git/blobs")

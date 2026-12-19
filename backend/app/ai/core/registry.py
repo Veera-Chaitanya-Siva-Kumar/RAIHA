@@ -256,7 +256,6 @@ def build_default_models() -> list[ModelDefinition]:
                 "family": "gemini-3",
                 "max_output_tokens": 65_536,
                 "supports_temperature": True,
-                "default_for_provider": True,
             },
         ),
         ModelDefinition(
@@ -297,6 +296,7 @@ def build_default_models() -> list[ModelDefinition]:
                 "tier": "lite",
                 "family": "gemini-3",
                 "supports_temperature": True,
+                "default_for_provider": True,
             },
         ),
         ModelDefinition(

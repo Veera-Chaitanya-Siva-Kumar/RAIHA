@@ -4,10 +4,17 @@ import React, { useState } from "react";
 import {
   AlertTriangle,
   Check,
+  Clock,
   Copy,
+  Database,
+  ExternalLink,
   FileText,
+  FolderOpen,
+  Globe,
+  Loader2,
   Paperclip,
   RotateCw,
+  Search,
   ThumbsDown,
   ThumbsUp,
 } from "lucide-react";
@@ -16,6 +23,7 @@ import {
   MarkdownRenderer,
   renderInlineMarkdown,
 } from "@/components/chat/MarkdownRenderer";
+import { formatToolDisplayName, isSafeHttpUrl } from "@/lib/chat/chatMappers";
 import type { ChatMessage } from "@/types";
 
 interface MessageBubbleProps {
@@ -24,7 +32,28 @@ interface MessageBubbleProps {
   onFeedback: (id: string, feedback: "up" | "down" | null) => void;
   onRegenerate: (id: string) => void;
   onRetry?: (message: ChatMessage) => void;
+  onInspectCitation?: (documentId: string) => void;
+  userInitials?: string;
   isGenerating?: boolean;
+}
+
+function renderToolIcon(toolName: string, isRunning: boolean) {
+  if (isRunning) {
+    return <Loader2 className="h-3 w-3 animate-spin" />;
+  }
+  switch (toolName) {
+    case "current_datetime":
+      return <Clock className="h-3 w-3" />;
+    case "web_search":
+      return <Globe className="h-3 w-3" />;
+    case "document_rag":
+    case "semantic_search":
+      return <Database className="h-3 w-3" />;
+    case "project_context":
+      return <FolderOpen className="h-3 w-3" />;
+    default:
+      return <Search className="h-3 w-3" />;
+  }
 }
 
 export function MessageBubble({
@@ -33,6 +62,8 @@ export function MessageBubble({
   onFeedback,
   onRegenerate,
   onRetry,
+  onInspectCitation,
+  userInitials = "VC",
   isGenerating = false,
 }: MessageBubbleProps) {
   const [copied, setCopied] = useState(false);
@@ -55,20 +86,18 @@ export function MessageBubble({
             </div>
           )}
 
-          <div className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-2.5 text-[13.5px] leading-relaxed text-[var(--text-primary)]">
+          <div className="rounded-xl border border-[var(--cosmic-rim-border)] bg-[var(--bg-surface)] px-4 py-2.5 text-[13.5px] leading-relaxed text-[var(--text-strong)] whitespace-pre-wrap">
             {message.content}
           </div>
         </div>
 
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-hover)] text-[11px] font-semibold text-[var(--text-primary)]">
-          VC
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--cosmic-rim-border)] bg-[var(--bg-hover)] text-[11px] font-semibold text-[var(--text-strong)]">
+          {userInitials}
         </div>
       </div>
     );
   }
 
-  // Split optional plain-text intro line for the sleek structured card layout seen in AI Chat.png,
-  // while leaving Markdown headings, lists, blockquotes, tables, and code fences intact.
   const lines = message.content.split("\n");
   const firstLine = lines[0]?.trim() ?? "";
   const isMarkdownBlockFirstLine = /^(#{1,4}\s|[-*+]\s|\d+[.)]\s|>\s|```|~~~|\|)/.test(
@@ -82,6 +111,19 @@ export function MessageBubble({
   const introLine = hasIntroSplit ? lines[0] : null;
   const bodyContent = hasIntroSplit ? lines.slice(2).join("\n") : message.content;
 
+  const toolTraces =
+    message.toolTrace && message.toolTrace.length > 0
+      ? message.toolTrace
+      : (message.toolsUsed ?? []).map((t) => ({
+          tool: t,
+          status: "completed",
+          detail: "",
+        }));
+
+  const safeWebSources = (message.webSources ?? []).filter((src) =>
+    isSafeHttpUrl(src.url)
+  );
+
   async function handleCopy() {
     await navigator.clipboard.writeText(message.content);
     onCopy(message.content);
@@ -91,17 +133,43 @@ export function MessageBubble({
 
   return (
     <div className="flex items-start gap-3">
-      {/* Assistant Circular RAIHA Avatar */}
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-main)] p-1.5">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--cosmic-rim-border)] bg-[var(--bg-main)] p-1.5">
         <RaihaMiniMark className="w-full h-auto" />
       </div>
 
-      {/* Structured Assistant Card */}
       <div className="min-w-0 flex-1 max-w-[92%]">
-        <div className="overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-card-chat)]">
+        <div className="overflow-hidden rounded-xl border border-[var(--cosmic-rim-border)] bg-[var(--bg-card-chat)] backdrop-blur-sm">
           {introLine && (
             <div className="border-b border-[var(--border-divider)] bg-[var(--bg-surface)] px-4 py-3 text-[13.5px] text-[var(--text-primary)]">
               {renderInlineMarkdown(introLine)}
+            </div>
+          )}
+
+          {toolTraces.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-divider)] bg-[var(--bg-surface)]/55 px-4 py-2">
+              {toolTraces.map((trace, idx) => {
+                const isRunning = trace.status === "running";
+                const isFailed = trace.status === "failed" || trace.status === "error";
+                return (
+                  <span
+                    key={`${trace.tool}-${idx}`}
+                    title={trace.detail || undefined}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] ${
+                      isFailed
+                        ? "border-[#EF4444]/35 bg-[#EF4444]/10 text-[#EF4444]"
+                        : isRunning
+                          ? "border-[var(--border-active)] bg-[var(--bg-hover)] text-[var(--text-primary)]"
+                          : "border-[var(--border-default)] bg-[var(--bg-main)] text-[var(--text-body)]"
+                    }`}
+                  >
+                    {renderToolIcon(trace.tool, isRunning)}
+                    <span>{formatToolDisplayName(trace.tool)}</span>
+                    {trace.detail && trace.status === "completed" && (
+                      <span className="text-[var(--text-muted)]">· {trace.detail}</span>
+                    )}
+                  </span>
+                );
+              })}
             </div>
           )}
 
@@ -126,21 +194,28 @@ export function MessageBubble({
                   {onRetry &&
                     message.error.status !== 401 &&
                     message.error.status !== 403 && (
-                    <button
-                      type="button"
-                      disabled={isGenerating}
-                      onClick={() => onRetry(message)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-active)]/60 hover:bg-[var(--bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      <RotateCw className="h-3 w-3" />
-                      <span>Retry</span>
-                    </button>
-                  )}
+                      <button
+                        type="button"
+                        disabled={isGenerating}
+                        onClick={() => onRetry(message)}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-active)]/60 hover:bg-[var(--bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        <RotateCw className="h-3 w-3" />
+                        <span>Retry</span>
+                      </button>
+                    )}
                 </div>
               </div>
             ) : (
               <>
-                <MarkdownRenderer content={bodyContent} />
+                {message.isStreaming && !bodyContent.trim() ? (
+                  <div className="flex items-center gap-2 text-[13px] text-[var(--text-muted)]">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Thinking and verifying context...</span>
+                  </div>
+                ) : (
+                  <MarkdownRenderer content={bodyContent} />
+                )}
 
                 {message.grounding &&
                   (message.grounding.insufficientEvidence ||
@@ -153,7 +228,7 @@ export function MessageBubble({
                         <span className="h-1.5 w-1.5 rounded-full bg-[#F59E0B]" />
                         <span>
                           {message.grounding.insufficientEvidence
-                            ? "Insufficient Evidence"
+                            ? "Insufficient Document Evidence"
                             : "Partially Grounded"}
                         </span>
                       </div>
@@ -179,9 +254,12 @@ export function MessageBubble({
                   )}
 
                 {message.citations && message.citations.length > 0 && (
-                  <div className="mt-3.5 border-t border-[var(--border-divider)] pt-3">
+                  <div
+                    data-testid="internal-citations-section"
+                    className="mt-3.5 border-t border-[var(--border-divider)] pt-3"
+                  >
                     <p className="mb-2 text-[10.5px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                      Verified Sources ({message.citations.length})
+                      Internal Document Citations ({message.citations.length})
                     </p>
                     <div className="flex flex-wrap gap-2">
                       {message.citations.map((cit) => {
@@ -192,11 +270,8 @@ export function MessageBubble({
                               ? `pp. ${cit.pageNumbers.join(", ")}`
                               : null;
 
-                        return (
-                          <div
-                            key={`${cit.citationId}-${cit.chunkId}`}
-                            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--text-body)]"
-                          >
+                        const content = (
+                          <>
                             <FileText className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
                             <span className="font-mono text-[10.5px] font-medium text-[var(--text-primary)]">
                               [{cit.citationId}]
@@ -212,79 +287,150 @@ export function MessageBubble({
                             <span className="shrink-0 text-[var(--text-muted)]">
                               · Chunk {cit.chunkIndex}
                             </span>
+                          </>
+                        );
+
+                        return onInspectCitation ? (
+                          <button
+                            key={`${cit.citationId}-${cit.chunkId}`}
+                            type="button"
+                            onClick={() => onInspectCitation(cit.documentId)}
+                            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--cosmic-rim-border)] bg-[var(--cosmic-glass-bg)] px-2.5 py-1 text-[11px] text-[var(--text-body)] transition-colors hover:border-[var(--cosmic-rim-active)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            {content}
+                          </button>
+                        ) : (
+                          <div
+                            key={`${cit.citationId}-${cit.chunkId}`}
+                            className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--cosmic-rim-border)] bg-[var(--cosmic-glass-bg)] px-2.5 py-1 text-[11px] text-[var(--text-body)]"
+                          >
+                            {content}
                           </div>
                         );
                       })}
                     </div>
                   </div>
                 )}
+
+                {safeWebSources.length > 0 && (
+                  <div
+                    data-testid="external-web-sources-section"
+                    className="mt-3.5 border-t border-[var(--border-divider)] pt-3"
+                  >
+                    <p className="mb-2 text-[10.5px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                      External Web Sources ({safeWebSources.length})
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {safeWebSources.map((src, idx) => (
+                        <a
+                          key={`${src.citation_id}-${idx}`}
+                          href={src.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--cosmic-rim-border)] bg-[var(--cosmic-glass-bg)] px-2.5 py-1 text-[11px] text-[var(--text-body)] transition-colors hover:border-[var(--cosmic-rim-active)] hover:bg-[var(--bg-hover)]"
+                        >
+                          <Globe className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                          <span className="font-mono text-[10.5px] font-medium text-[var(--text-primary)]">
+                            [{src.citation_id}]
+                          </span>
+                          <span className="truncate font-medium text-[var(--text-secondary)] max-w-[220px]">
+                            {src.title}
+                          </span>
+                          {src.published_at && (
+                            <span className="shrink-0 text-[var(--text-muted)]">
+                              · {src.published_at}
+                            </span>
+                          )}
+                          <ExternalLink className="h-3 w-3 shrink-0 text-[var(--text-muted)]" />
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </>
             )}
 
-            {/* Action toolbar */}
-            <div className="mt-4 flex items-center gap-3 border-t border-[var(--border-divider)] pt-3 text-[var(--text-muted)]">
-              <button
-                type="button"
-                onClick={handleCopy}
-                title="Copy response"
-                aria-label="Copy response"
-                className="rounded p-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                {copied ? (
-                  <Check className="h-3.5 w-3.5 text-[#10B981]" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
-              </button>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-divider)] pt-3 text-[var(--text-muted)]">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  title="Copy response"
+                  aria-label="Copy response"
+                  className="rounded p-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5 text-[#10B981]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </button>
 
-              <button
-                type="button"
-                onClick={() =>
-                  onFeedback(
-                    message.id,
-                    message.feedback === "up" ? null : "up"
-                  )
-                }
-                title="Helpful response"
-                aria-label="Helpful response"
-                className={`rounded p-1 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
-                  message.feedback === "up"
-                    ? "text-[#10B981]"
-                    : "hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <ThumbsUp className="h-3.5 w-3.5" />
-              </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onFeedback(
+                      message.id,
+                      message.feedback === "up" ? null : "up"
+                    )
+                  }
+                  title="Helpful response"
+                  aria-label="Helpful response"
+                  className={`rounded p-1 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
+                    message.feedback === "up"
+                      ? "text-[#10B981]"
+                      : "hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <ThumbsUp className="h-3.5 w-3.5" />
+                </button>
 
-              <button
-                type="button"
-                onClick={() =>
-                  onFeedback(
-                    message.id,
-                    message.feedback === "down" ? null : "down"
-                  )
-                }
-                title="Unhelpful response"
-                aria-label="Unhelpful response"
-                className={`rounded p-1 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
-                  message.feedback === "down"
-                    ? "text-[#EF4444]"
-                    : "hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <ThumbsDown className="h-3.5 w-3.5" />
-              </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onFeedback(
+                      message.id,
+                      message.feedback === "down" ? null : "down"
+                    )
+                  }
+                  title="Unhelpful response"
+                  aria-label="Unhelpful response"
+                  className={`rounded p-1 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer ${
+                    message.feedback === "down"
+                      ? "text-[#EF4444]"
+                      : "hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <ThumbsDown className="h-3.5 w-3.5" />
+                </button>
 
-              <button
-                type="button"
-                disabled={isGenerating}
-                onClick={() => onRegenerate(message.id)}
-                title="Regenerate response"
-                aria-label="Regenerate response"
-                className="rounded p-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-              >
-                <RotateCw className="h-3.5 w-3.5" />
-              </button>
+                <button
+                  type="button"
+                  disabled={isGenerating}
+                  onClick={() => onRegenerate(message.id)}
+                  title="Regenerate response"
+                  aria-label="Regenerate response"
+                  className="rounded p-1 transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {(message.provider || message.model || message.latencyMs) && (
+                <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-[var(--text-muted)]">
+                  {(message.provider || message.model) && (
+                    <span className="font-mono">
+                      {[message.provider, message.model].filter(Boolean).join(" / ")}
+                    </span>
+                  )}
+                  {typeof message.latencyMs === "number" && (
+                    <span>· {(message.latencyMs / 1000).toFixed(1)}s</span>
+                  )}
+                  {typeof message.totalTokens === "number" && message.totalTokens > 0 && (
+                    <span>· {message.totalTokens} tok</span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

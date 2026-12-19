@@ -91,6 +91,8 @@ def build_ai_runtime(settings: Settings) -> AIRuntime:
         default_model=settings.ai_default_model,
         enable_fallback=settings.ai_enable_fallback,
         max_transient_retries=settings.ai_max_transient_retries,
+        interactive_attempt_timeout_seconds=settings.ai_interactive_attempt_timeout_seconds,
+        model_cooldown_seconds=settings.ai_model_cooldown_seconds,
     )
     router = ModelRouter(
         provider_registry=provider_registry,

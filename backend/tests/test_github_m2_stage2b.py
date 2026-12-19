@@ -102,11 +102,10 @@ class _Stage2BFakeGitHubHandler:
             "tree-c1": [
                 {"path": "README.md", "mode": "100644", "type": "blob", "sha": "blob-readme-1", "size": 40},
                 {"path": "src/config.py", "mode": "100644", "type": "blob", "sha": "blob-config-1", "size": 140},
+                {"path": "assets/logo.png", "mode": "100644", "type": "blob", "sha": "blob-logo-png", "size": 24},
+                {"path": "docs/notes.txt", "mode": "100644", "type": "blob", "sha": "blob-utf16-notes", "size": 44},
                 {"path": ".env.production", "mode": "100644", "type": "blob", "sha": "blob-env-secret", "size": 50},
-                {"path": "bad/malformed.py", "mode": "100644", "type": "blob", "sha": "blob-bad-utf8", "size": 20},
-                {"path": "bad/disguised.py", "mode": "100644", "type": "blob", "sha": "blob-nul-bin", "size": 20},
                 {"path": "bad/huge.ts", "mode": "100644", "type": "blob", "sha": "blob-oversize-stream", "size": 100},
-                {"path": "../escape.py", "mode": "100644", "type": "blob", "sha": "blob-escape", "size": 10},
                 {"path": "link-secret", "mode": "120000", "type": "blob", "sha": "blob-symlink", "size": 10},
                 {"path": "sub/mod", "mode": "160000", "type": "commit", "sha": "sub-sha", "size": None},
                 {"path": "empty.txt", "mode": "100644", "type": "blob", "sha": "blob-empty", "size": 0},
@@ -116,6 +115,18 @@ class _Stage2BFakeGitHubHandler:
                 {"path": "src/config.py", "mode": "100644", "type": "blob", "sha": "blob-config-2", "size": 80},
                 {"path": "src/new_module.py", "mode": "100644", "type": "blob", "sha": "blob-new-2", "size": 40},
             ],
+            "tree-bad-utf8": [
+                {"path": "README.md", "mode": "100644", "type": "blob", "sha": "blob-readme-1", "size": 40},
+                {"path": "bad/malformed.py", "mode": "100644", "type": "blob", "sha": "blob-bad-utf8", "size": 20},
+            ],
+            "tree-bad-nul": [
+                {"path": "README.md", "mode": "100644", "type": "blob", "sha": "blob-readme-1", "size": 40},
+                {"path": "bad/disguised.py", "mode": "100644", "type": "blob", "sha": "blob-nul-bin", "size": 20},
+            ],
+            "tree-bad-escape": [
+                {"path": "README.md", "mode": "100644", "type": "blob", "sha": "blob-readme-1", "size": 40},
+                {"path": "../escape.py", "mode": "100644", "type": "blob", "sha": "blob-escape", "size": 10},
+            ],
         }
         self.raw_blobs: dict[str, bytes] = {
             "blob-readme-1": b"\xef\xbb\xbf# RAIHA Core README\nArchitecture notes.\n",
@@ -123,6 +134,8 @@ class _Stage2BFakeGitHubHandler:
                 b'GH_PAT = "ghp_LIVELEAKTEST12345678901234567890"\n'
                 b'DB = "postgresql://admin:SecretDBPass99!@db.internal:5432/app"\n'
             ),
+            "blob-logo-png": b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRbinary!",
+            "blob-utf16-notes": b"\xff\xfe" + "Unicode docs note.\n".encode("utf-16-le"),
             "blob-config-2": b"# updated clean config v2\nMODE = 'production'\n",
             "blob-new-2": b"def helper():\n    return 42\n",
             "blob-env-secret": b"SHOULD_NEVER_BE_FETCHED=ghp_123456789012345678901234\n",
@@ -276,32 +289,43 @@ def test_stage2b_e2e_retrieval_redaction_no_leaks_and_fail_closed(stage2b_harnes
     )
     assert worker.run_once() is True
 
-    # Sensitive .env.production and symlink/submodule/traversal NEVER requested from Git Blobs API
+    # Sensitive .env.production and symlink NEVER requested from Git Blobs API
     assert "blob-env-secret" not in handler.blob_calls
     assert "blob-symlink" not in handler.blob_calls
-    assert "blob-escape" not in handler.blob_calls
 
     status_json = client.get(f"/api/v1/github/repositories/{repo_id}/sync-status", headers=headers).json()
     assert status_json["sync_status"] == "sources_retrieved"
     assert status_json["intelligence_level"] == "sources_redacted"
     assert status_json["active_sync_id"] is not None
+    first_active_sync_id = status_json["active_sync_id"]
     assert status_json["sync_summary"]["sanitized_bytes_persisted"] > 0
     assert status_json["sync_summary"]["secrets_redacted_total"] == 2
-    assert status_json["sync_summary"]["files_retrieved"] == 3  # README.md, src/config.py, empty.txt
+    assert status_json["sync_summary"]["files_retrieved"] == 5  # README.md, src/config.py, assets/logo.png, docs/notes.txt, empty.txt
+    assert status_json["sync_summary"]["files_clean"] == 3  # README.md, docs/notes.txt, empty.txt
+    assert status_json["sync_summary"]["files_redacted"] == 1
+    assert status_json["sync_summary"]["binary_assets_processed"] == 1
+    assert status_json["sync_summary"]["skip_reason_counts"]["oversize"] >= 1
+    assert status_json["sync_summary"]["quarantine_reason_counts"] == {}
+    assert status_json["sync_summary"]["failure_reason_counts"] == {}
 
     with session_factory() as db:
         files = list(db.scalars(select(GitHubRepositoryFile)).all())
         by_path = {f.path: f for f in files}
-        assert "../escape.py" not in by_path
         assert by_path[".env.production"].redaction_status == "blocked"
         assert by_path[".env.production"].sanitized_storage_key is None
-        assert by_path["bad/malformed.py"].skip_reason == "unsupported_encoding"
-        assert by_path["bad/malformed.py"].sanitized_storage_key is None
-        assert by_path["bad/disguised.py"].skip_reason == "binary_content"
         assert by_path["bad/huge.ts"].skip_reason == "oversize"
         assert by_path["README.md"].encoding == "utf-8-bom"
+        assert by_path["docs/notes.txt"].encoding == "utf-16-le"
         assert by_path["empty.txt"].retrieval_status == "retrieved"
         assert by_path["empty.txt"].sanitized_storage_key is None
+
+        logo_row = by_path["assets/logo.png"]
+        assert logo_row.retrieval_status == "retrieved"
+        assert logo_row.is_binary is True
+        assert logo_row.redaction_status == "not_applicable"
+        assert logo_row.sanitized_storage_key is not None
+        assert logo_row.sanitized_storage_key.startswith("github_binary_assets/")
+        assert storage.verify_sha256(logo_row.sanitized_storage_key, logo_row.sanitized_sha256)
 
         cfg = by_path["src/config.py"]
         assert cfg.retrieval_status == "retrieved"
@@ -319,6 +343,35 @@ def test_stage2b_e2e_retrieval_redaction_no_leaks_and_fail_closed(stage2b_harnes
             assert leak not in repr(files)
             assert leak not in caplog.text
             assert leak not in str(status_json)
+
+    # Binary assets must be blocked from text file content preview endpoint
+    logo_content_res = client.get(
+        f"/api/v1/github/repositories/{repo_id}/files/{logo_row.id}/content",
+        headers=headers,
+    )
+    assert logo_content_res.status_code == 422
+    assert "GITHUB_FILE_CONTENT_UNAVAILABLE" in logo_content_res.json()["detail"]
+
+    # Strict contract: corrupt UTF-8, disguised NUL binary, and unsafe Git path MUST fail sync and preserve prior active snapshot
+    for bad_commit, bad_tree, expected_err in (
+        ("commit-bad-utf8", "tree-bad-utf8", "UNSUPPORTED_ENCODING"),
+        ("commit-bad-nul", "tree-bad-nul", "GITHUB_SYNC_RETRIEVAL_INCOMPLETE"),
+        ("commit-bad-escape", "tree-bad-escape", "INVALID_GIT_PATH"),
+    ):
+        handler.commit_sha = bad_commit
+        handler.tree_sha = bad_tree
+        client.post(
+            f"/api/v1/github/repositories/{repo_id}/sync",
+            json={"mode": "force_full"},
+            headers=headers,
+        )
+        assert worker.run_once() is True
+        st_bad = client.get(f"/api/v1/github/repositories/{repo_id}/sync-status", headers=headers).json()
+        assert st_bad["sync_status"] == "failed"
+        assert st_bad["latest_job"]["status"] == "failed"
+        assert st_bad["latest_job"]["error_code"] == expected_err
+        assert st_bad["active_sync_id"] == first_active_sync_id
+    assert "blob-escape" not in handler.blob_calls
 
 
 def test_composite_ownership_constraints_enforced_by_postgres(stage2b_harness):
@@ -463,6 +516,19 @@ def test_abandoned_staging_cleanup_quarantine_budget_and_orphan_reconciliation(s
     headers = _auth_headers(alice["access_token"])
     repo_id = _connect_and_add_repo(client, headers)
 
+    # 0. Establish initial valid snapshot first so quarantine preserves prior snapshot safely
+    client.post(f"/api/v1/github/repositories/{repo_id}/sync", headers=headers)
+    clean_worker = GitHubSyncWorker(
+        session_factory=session_factory,
+        sync_service=stage2b_harness[2],
+        storage=storage,
+        settings=settings,
+    )
+    assert clean_worker.run_once() is True
+    initial_status = client.get(f"/api/v1/github/repositories/{repo_id}/sync-status", headers=headers).json()
+    preserved_active_id = initial_status["active_sync_id"]
+    assert preserved_active_id is not None
+
     # 1. Fail-closed quarantine when scanner process hits hard timeout
     hung_scanner = IsolatedSecretScannerExecutor(
         timeout_seconds=0.3,
@@ -475,7 +541,11 @@ def test_abandoned_staging_cleanup_quarantine_budget_and_orphan_reconciliation(s
         settings=settings,
     )
     try:
-        client.post(f"/api/v1/github/repositories/{repo_id}/sync", headers=headers)
+        client.post(
+            f"/api/v1/github/repositories/{repo_id}/sync",
+            json={"mode": "force_full"},
+            headers=headers,
+        )
         w = GitHubSyncWorker(
             session_factory=session_factory,
             sync_service=timeout_sync,
@@ -487,9 +557,17 @@ def test_abandoned_staging_cleanup_quarantine_budget_and_orphan_reconciliation(s
         timeout_sync.close()
 
     st = client.get(f"/api/v1/github/repositories/{repo_id}/sync-status", headers=headers).json()
-    assert st["sync_status"] == "partially_completed"
+    assert st["sync_status"] == "failed"
+    assert st["latest_job"]["status"] == "failed"
+    assert st["latest_job"]["error_code"] == "SECRET_REDACTION_FAILED"
+    assert st["active_sync_id"] == preserved_active_id
     assert st["sync_summary"]["files_quarantined"] >= 1
-    assert st["sync_summary"]["sanitized_bytes_persisted"] == 0
+    assert st["sync_summary"]["quarantine_reason_counts"]["SECRET_REDACTION_FAILED"] >= 1
+    assert st["sync_summary"]["failure_reason_counts"]["SECRET_REDACTION_FAILED"] >= 1
+    assert "FILES_QUARANTINED_OR_FAILED" in st["sync_summary"]["partial_reasons"]
+    hist_q = client.get(f"/api/v1/github/repositories/{repo_id}/sync-history", headers=headers).json()
+    assert hist_q["items"][0]["status"] == "failed"
+    assert hist_q["items"][0]["sanitized_bytes_persisted"] == 0
 
     # 2. Abandoned staging cleanup protects shared objects while removing orphaned staging artifacts
     with session_factory() as db:
@@ -614,6 +692,134 @@ def test_budget_limit_prevents_overfetch(stage2b_harness):
         capped_sync.close()
 
     st = client.get(f"/api/v1/github/repositories/{repo_id}/sync-status", headers=headers).json()
-    assert st["sync_status"] == "partially_completed"
+    assert st["sync_status"] == "failed"
+    assert st["active_sync_id"] is None
+    assert st["latest_job"]["status"] == "failed"
+    assert st["latest_job"]["error_code"] == "RETRIEVAL_BUDGET_EXCEEDED"
     assert st["sync_summary"]["files_retrieved"] == 1
-    assert "RETRIEVAL_BUDGET_REACHED" in st["latest_job"]["status"] or st["latest_job"]["status"] == "partially_completed"
+    assert "RETRIEVAL_BUDGET_REACHED" in st["sync_summary"]["partial_reasons"]
+
+
+def test_transient_http_429_5xx_scanner_and_storage_retries_with_jitter(stage2b_harness, monkeypatch):
+    from app.github.client import AsyncGitHubClient
+    from app.github.exceptions import GitHubSecretRedactionError
+    from app.services.storage_service import StorageError
+
+    client, _, _, session_factory, storage, base_handler, isolated_dir = (
+        stage2b_harness[0],
+        stage2b_harness[1],
+        stage2b_harness[2],
+        stage2b_harness[3],
+        stage2b_harness[4],
+        stage2b_harness[5],
+        stage2b_harness[4].root_dir,
+    )
+
+    flaky_attempts: dict[str, int] = {"429": 0, "503": 0}
+
+    def _flaky_handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if "/git/blobs/blob-readme-1" in path and flaky_attempts["429"] == 0:
+            flaky_attempts["429"] += 1
+            return httpx.Response(429, headers={"Retry-After": "0"}, json={"message": "slow down"})
+        if "/git/blobs/blob-logo-png" in path and flaky_attempts["503"] == 0:
+            flaky_attempts["503"] += 1
+            return httpx.Response(503, json={"message": "temporary upstream outage"})
+        return base_handler(request)
+
+    retry_settings = Settings(
+        database_url="postgresql+psycopg://raiha:test@localhost:5433/raiha_test",
+        jwt_secret_key="test-jwt-secret-distinct-stage2b-retry-key",
+        github_app_client_id="Iv1.stage2bretry",
+        github_app_client_secret=SecretStr("stage2b-retry-xyz"),
+        github_app_slug="raiha-stage2b-retry",
+        github_app_callback_url="http://127.0.0.1:8000/api/v1/github/oauth/callback",
+        github_frontend_redirect_url="http://localhost:3000/github-analysis",
+        github_token_encryption_key=SecretStr(f"k1:{_make_b64_key(27)}"),
+        local_storage_dir=str(isolated_dir),
+        github_sync_max_file_bytes=2048,
+        github_sync_max_total_source_bytes=1_000_000,
+        github_sync_max_fetch_files=50,
+        github_sync_blob_concurrency=2,
+        github_sync_secret_scanner_startup_timeout_seconds=10.0,
+        github_sync_secret_scanner_timeout_seconds=4.0,
+        github_sync_http_max_retries=2,
+        github_sync_http_retry_base_seconds=0.02,
+        github_sync_http_retry_max_sleep_seconds=0.1,
+    )
+    retry_client = AsyncGitHubClient(
+        api_base_url=retry_settings.github_api_base_url,
+        oauth_base_url=retry_settings.github_oauth_base_url,
+        transport=httpx.MockTransport(_flaky_handler),
+        http_max_retries=2,
+        http_retry_base_seconds=0.02,
+        http_retry_max_sleep_seconds=0.1,
+    )
+    retry_gh_service = GitHubIntegrationService(settings=retry_settings, client=retry_client)
+    retry_sync = GitHubRepositorySyncService(
+        github_service=retry_gh_service,
+        storage=storage,
+        settings=retry_settings,
+    )
+    app.dependency_overrides[get_github_service] = lambda: retry_gh_service
+    try:
+        alice = register_and_login(client, full_name="Alice Retry", email="alice-retry-all@example.com")
+        headers = _auth_headers(alice["access_token"])
+        repo_id = _connect_and_add_repo(client, headers)
+
+        real_scanner = retry_sync._get_scanner()
+        orig_scan = real_scanner.scan_and_verify
+        scan_failures = {"count": 0}
+
+        def _flaky_scan(raw_text: str):
+            if scan_failures["count"] == 0:
+                scan_failures["count"] += 1
+                raise GitHubSecretRedactionError("Isolated secret scanner subprocess exited transiently.")
+            return orig_scan(raw_text)
+
+        monkeypatch.setattr(real_scanner, "scan_and_verify", _flaky_scan)
+
+        orig_save = storage.save_bytes_atomic
+        storage_failures = {"count": 0}
+
+        def _flaky_save(key: str, data: bytes) -> str:
+            if storage_failures["count"] == 0 and key.startswith("github_binary_assets/"):
+                storage_failures["count"] += 1
+                raise StorageError("Transient filesystem sharing violation.")
+            return orig_save(key, data)
+
+        monkeypatch.setattr(storage, "save_bytes_atomic", _flaky_save)
+
+        client.post(f"/api/v1/github/repositories/{repo_id}/sync", headers=headers)
+        worker = GitHubSyncWorker(
+            session_factory=session_factory,
+            sync_service=retry_sync,
+            storage=storage,
+            settings=retry_settings,
+        )
+        assert worker.run_once() is True
+
+        assert flaky_attempts == {"429": 1, "503": 1}
+        assert scan_failures["count"] == 1
+        assert storage_failures["count"] == 1
+
+        st = client.get(f"/api/v1/github/repositories/{repo_id}/sync-status", headers=headers).json()
+        assert st["sync_status"] == "sources_retrieved"
+        assert st["active_sync_id"] is not None
+        assert st["sync_summary"]["binary_assets_processed"] == 1
+
+        # Binary orphan cleanup under github_binary_assets/
+        with session_factory() as db:
+            repo = db.get(GitHubRepository, uuid.UUID(repo_id))
+            old_bin_orphan = f"github_binary_assets/{repo.owner_id}/{repo.id}/stale_orphan.bin"
+            orig_save(old_bin_orphan, b"orphan-binary")
+            past = time.time() - 7200
+            os.utime(storage.root_dir / old_bin_orphan, (past, past))
+            removed = GitHubBlobCleanupManager().reconcile_orphaned_blobs(
+                db, storage=storage, grace_seconds=3600
+            )
+            assert removed >= 1
+            assert not (storage.root_dir / old_bin_orphan).exists()
+    finally:
+        retry_sync.close()
+        app.dependency_overrides.pop(get_github_service, None)

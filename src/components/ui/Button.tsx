@@ -13,17 +13,17 @@ export function Button({
   ...props
 }: ButtonProps) {
   const base =
-    "inline-flex items-center justify-center gap-2 font-medium transition-colors rounded-[10px] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--border-active)] disabled:opacity-45 disabled:pointer-events-none cursor-pointer whitespace-nowrap";
+    "inline-flex items-center justify-center gap-2 font-medium transition-all duration-150 rounded-[10px] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-active)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-main)] disabled:opacity-45 disabled:pointer-events-none cursor-pointer whitespace-nowrap";
 
   const variants: Record<NonNullable<ButtonProps["variant"]>, string> = {
     primary:
-      "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] hover:bg-[var(--btn-primary-hover)]",
+      "bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] border border-transparent hover:bg-[var(--btn-primary-hover)] hover:shadow-[var(--cosmic-btn-glow)] active:scale-[0.99]",
     secondary:
-      "bg-[var(--bg-card)] text-[var(--text-primary)] border border-[var(--border-default)] hover:bg-[var(--bg-surface)] hover:border-[var(--border-hover)]",
+      "bg-[var(--cosmic-glass-bg)] text-[var(--text-primary)] border border-[var(--cosmic-rim-border)] backdrop-blur-sm hover:bg-[var(--bg-surface)] hover:border-[var(--cosmic-rim-hover)] active:scale-[0.99]",
     ghost:
-      "bg-transparent text-[var(--text-body)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]",
+      "bg-transparent text-[var(--text-body)] border border-transparent hover:bg-[var(--bg-surface)]/80 hover:text-[var(--text-primary)]",
     danger:
-      "bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/35 hover:bg-[#EF4444]/25",
+      "bg-[#EF4444]/14 text-[#EF4444] border border-[#EF4444]/35 hover:bg-[#EF4444]/24 hover:border-[#EF4444]/55",
   };
 
   const sizes: Record<NonNullable<ButtonProps["size"]>, string> = {

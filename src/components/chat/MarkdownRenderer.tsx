@@ -123,7 +123,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
   }
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-[var(--border-default)] bg-[var(--bg-code)]">
+    <div className="my-3 overflow-hidden rounded-xl border border-[var(--cosmic-rim-border)] bg-[var(--bg-code)]">
       <div className="flex items-center justify-between border-b border-[var(--border-divider)] bg-[var(--bg-code-header)] px-3.5 py-2">
         <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
           {language || "code"}
@@ -268,7 +268,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
             return (
               <div
                 key={key}
-                className="my-3 w-full overflow-x-auto rounded-lg border border-[var(--border-default)] bg-[var(--bg-recessed)]"
+                className="my-3 w-full overflow-x-auto rounded-lg border border-[var(--cosmic-rim-border)] bg-[var(--bg-recessed)]"
               >
                 <table className="w-full min-w-[420px] border-collapse text-[13px]">
                   <thead>

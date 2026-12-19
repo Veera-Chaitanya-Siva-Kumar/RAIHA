@@ -21,7 +21,9 @@ _SAFE_PLACEHOLDER_RE = re.compile(
     r"your[_-]?.*|"
     r"example[_-]?.*|"
     r"dummy[_-]?.*|"
-    r"test[_-]?(?:placeholder|example|dummy).*|"
+    r"fake[_-]?.*|"
+    r"placeholder[_-]?.*|"
+    r"test[_-]?(?:placeholder|example|dummy|fake).*|"
     r"<[^>]+>|"
     r"\*+|"
     r"\$\{[^}]+\}|"
@@ -195,6 +197,32 @@ def _shannon_entropy(value: str) -> float:
     return -sum((c / length) * math.log2(c / length) for c in counts.values())
 
 
+_CAMEL_IDENT_RE = re.compile(r"^_?[A-Za-z]+(?:[A-Z][a-z]+)+$")
+_SNAKE_WORDS_RE = re.compile(r"^[a-z]+(?:_[a-z]+){2,}$")
+
+
+def _is_non_secret_unquoted_assignment(candidate: str) -> bool:
+    """Filter out type annotations, code expressions, and variable references when unquoted."""
+    stripped = candidate.strip()
+    if any(ch.isspace() for ch in stripped):
+        return True
+    if any(ch in stripped for ch in "()[]{}<>|\\"):
+        return True
+    if "=>" in stripped or "->" in stripped:
+        return True
+    has_digit = any(ch.isdigit() for ch in stripped)
+    if not has_digit:
+        if stripped.isidentifier() and stripped.isupper():
+            return True
+        if "." in stripped and all(part.isidentifier() for part in stripped.split(".")):
+            return True
+        if stripped.isidentifier() and _CAMEL_IDENT_RE.fullmatch(stripped):
+            return True
+        if _SNAKE_WORDS_RE.fullmatch(stripped):
+            return True
+    return False
+
+
 def _is_safe_placeholder(candidate: str) -> bool:
     stripped = candidate.strip()
     if len(stripped) < 6:
@@ -255,8 +283,11 @@ def _detect_and_redact_core(
     offset = 0
     for line in text.splitlines(keepends=True):
         for match in _SENSITIVE_ASSIGNMENT_RE.finditer(line):
+            quote = match.group(1)
             val = match.group(2).strip()
             if _is_safe_placeholder(val):
+                continue
+            if not quote and _is_non_secret_unquoted_assignment(val):
                 continue
             # Ignore values that look like non-secret identifier words unless high entropy
             if val.replace("_", "").replace("-", "").isalpha() and val.islower() and _shannon_entropy(val) < 3.4:
@@ -276,6 +307,44 @@ def _detect_and_redact_core(
 
     if not spans:
         return text, [], []
+
+    # File-local repeated literal sweep: if a confirmed secret literal (>= 12 chars)
+    # appears again verbatim elsewhere in the same file (e.g. duplicated config or test
+    # assertion lines), redact every additional non-overlapping occurrence deterministically
+    # before running independent RedactionVerifier verification.
+    confirmed_literals: list[tuple[str, str, str, str]] = []
+    seen_vals: set[str] = set()
+    for span in spans:
+        raw_val = text[span.start : span.end]
+        stripped_val = raw_val.strip()
+        if len(stripped_val) >= 12 and stripped_val not in seen_vals:
+            seen_vals.add(stripped_val)
+            confirmed_literals.append((stripped_val, span.rule_id, span.category, span.confidence))
+
+    if confirmed_literals:
+        occupied = [(s.start, s.end) for s in spans]
+        for lit, rule_id, category, confidence in sorted(
+            confirmed_literals, key=lambda item: -len(item[0])
+        ):
+            search_from = 0
+            lit_len = len(lit)
+            while True:
+                idx = text.find(lit, search_from)
+                if idx < 0:
+                    break
+                end_idx = idx + lit_len
+                if not any(not (end_idx <= o_s or idx >= o_e) for o_s, o_e in occupied):
+                    spans.append(
+                        _SpanMatch(
+                            start=idx,
+                            end=end_idx,
+                            rule_id=rule_id,
+                            category=category,
+                            confidence=confidence,
+                        )
+                    )
+                    occupied.append((idx, end_idx))
+                search_from = end_idx
 
     # Sort and merge overlapping spans deterministically
     spans.sort(key=lambda s: (s.start, -s.end))
@@ -344,16 +413,19 @@ def _scanner_child_loop(conn: Any, max_line_length: int) -> None:
             conn.send(("error", type(exc).__name__, str(exc)[:120]))
 
 
-# Independent verification patterns distinct from Pass 1 span-merging logic
-_INDEPENDENT_SWEEP_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"-----BEGIN [A-Z0-9 _-]{1,48}PRIVATE KEY-----"),
-    re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"),
-    re.compile(r"\b(?:AKIA|ASIA|AROA|AIDA)[0-9A-Z]{16}\b"),
-    re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b"),
-    re.compile(r"\bsk-(?:ant-|proj-|svcacct-)?[A-Za-z0-9\-_]{20,}\b"),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
-    re.compile(
-        r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqps?|mssql)://[^:\s/'\"`]{1,64}:[^@\s/'\"`]{1,128}@"
+# Independent verification patterns distinct from Pass 1 span-merging logic: (pattern, group_idx)
+_INDEPENDENT_SWEEP_PATTERNS: tuple[tuple[re.Pattern[str], int], ...] = (
+    (re.compile(r"-----BEGIN [A-Z0-9 _-]{1,48}PRIVATE KEY-----"), 0),
+    (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"), 0),
+    (re.compile(r"\b(?:AKIA|ASIA|AROA|AIDA)[0-9A-Z]{16}\b"), 0),
+    (re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b"), 0),
+    (re.compile(r"\bsk-(?:ant-|proj-|svcacct-)?[A-Za-z0-9\-_]{20,}\b"), 0),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), 0),
+    (
+        re.compile(
+            r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqps?|mssql)://[^:\s/'\"`]{1,64}:([^@\s/'\"`]{1,128})@"
+        ),
+        1,
     ),
 )
 
@@ -395,8 +467,11 @@ class RedactionVerifier:
 
         # Part 3: Independent second sweep ignoring our own [REDACTED_SECRET:*] placeholders
         scrubbed_tags = _VALID_PLACEHOLDER_RE.sub("", sanitized_text)
-        for pattern in _INDEPENDENT_SWEEP_PATTERNS:
-            if pattern.search(scrubbed_tags):
+        for pattern, group_idx in _INDEPENDENT_SWEEP_PATTERNS:
+            for match in pattern.finditer(scrubbed_tags):
+                matched_val = match.group(group_idx)
+                if group_idx > 0 and _is_safe_placeholder(matched_val):
+                    continue
                 raise GitHubSecretRedactionError(
                     "Independent secret sweep matched residual credential pattern."
                 )

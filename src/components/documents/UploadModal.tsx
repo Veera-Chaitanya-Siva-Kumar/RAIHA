@@ -91,6 +91,7 @@ export function UploadModal({
             : `Uploaded ${uploadedCount} documents`,
         description: "Saved in PostgreSQL and isolated backend storage.",
         variant: "success",
+        category: "document_status",
       });
 
       setSelectedFiles([]);
@@ -139,10 +140,10 @@ export function UploadModal({
             handleFiles(e.dataTransfer.files);
           }}
           onClick={() => !isUploading && fileInputRef.current?.click()}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-8 text-center transition-colors ${
+        className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-6 py-8 text-center transition-colors ${
             isDragging
-              ? "border-[var(--border-active)] bg-[var(--bg-surface)]"
-              : "border-[var(--border-default)] bg-[var(--bg-recessed)] hover:border-[var(--border-active)]/50 hover:bg-[var(--bg-surface)]/60"
+              ? "border-[var(--cosmic-rim-active)] bg-[var(--bg-surface)] shadow-[var(--cosmic-glow-soft)]"
+              : "border-[var(--cosmic-rim-border)] bg-[var(--bg-recessed)]/80 hover:border-[var(--cosmic-rim-hover)] hover:bg-[var(--bg-surface)]/60"
           }`}
         >
           <input
@@ -152,7 +153,7 @@ export function UploadModal({
             className="hidden"
             onChange={(e) => handleFiles(e.target.files)}
           />
-          <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--text-primary)]">
+          <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full border border-[var(--cosmic-rim-border)] bg-[var(--bg-surface)] text-[var(--text-strong)]">
             <Upload className="h-5 w-5" />
           </div>
           <p className="text-sm font-medium text-[var(--text-primary)]">

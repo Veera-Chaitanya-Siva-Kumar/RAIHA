@@ -109,11 +109,16 @@ def test_model_registry_lookup_disabled_and_capability_matching():
     assert registry.get("gemini-2.5-flash").provider_model_id == "gemini-2.5-flash"
     assert registry.get("gemini-2.5-pro").provider_model_id == "gemini-2.5-pro"
 
+    flash35 = registry.get("gemini-3.5-flash-lite")
+    assert flash35.provider == "gemini"
+    assert flash35.provider_model_id == "gemini-3.5-flash-lite"
+    assert flash35.metadata.get("default_for_provider") is True
+
     flash38 = registry.get("gemini-3.8-flash")
     assert flash38.provider == "gemini"
     assert flash38.provider_model_id == "gemini-3.8-flash"
     assert flash38.context_window == 1_048_576
-    assert DEFAULT_GEMINI_MODEL == "gemini-3.6-flash"
+    assert DEFAULT_GEMINI_MODEL == "gemini-3.5-flash-lite"
     assert flash38.metadata.get("supports_temperature") is True
     assert TaskProfile.DEFAULT_CHAT in flash38.suitable_tasks
 

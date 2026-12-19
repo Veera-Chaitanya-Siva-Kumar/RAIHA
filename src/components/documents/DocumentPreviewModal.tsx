@@ -166,7 +166,7 @@ export function DocumentPreviewModal({
       maxWidthClass="max-w-2xl"
     >
       <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--border-divider)] bg-[var(--bg-recessed)] p-3.5 sm:grid-cols-4">
+        <div className="cosmic-card grid grid-cols-2 gap-3 rounded-xl border p-3.5 sm:grid-cols-4">
           <div className="flex items-center gap-2.5">
             <FileTypeIcon type={document.type} />
             <div>
@@ -203,7 +203,7 @@ export function DocumentPreviewModal({
           </div>
         </div>
 
-        <div className="rounded-xl border border-[var(--border-divider)] bg-[var(--bg-recessed)] p-3.5 space-y-2.5">
+        <div className="cosmic-card rounded-xl border p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-semibold text-[var(--text-secondary)]">
               Processing &amp; Vector Index
@@ -283,7 +283,7 @@ export function DocumentPreviewModal({
           )}
         </div>
 
-        <div className="rounded-xl border border-[var(--border-divider)] bg-[var(--bg-recessed)] px-3.5 py-2.5 text-xs text-[var(--text-muted)]">
+        <div className="cosmic-card rounded-xl border px-3.5 py-2.5 text-xs text-[var(--text-muted)]">
           <span className="text-[var(--text-secondary)] font-medium">MIME:</span>{" "}
           {document.mimeType} •{" "}
           <span className="text-[var(--text-secondary)] font-medium">Stored Key:</span>{" "}

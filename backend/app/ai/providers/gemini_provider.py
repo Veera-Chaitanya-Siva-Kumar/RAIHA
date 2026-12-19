@@ -1,3 +1,4 @@
+import asyncio
 import json
 import time
 from collections.abc import AsyncIterator
@@ -41,7 +42,15 @@ class GeminiProvider(BaseLLMProvider):
     def __init__(self, *, api_key: str | None, timeout_seconds: float = 60.0) -> None:
         self._api_key = api_key
         self._timeout = timeout_seconds
-        self._client = genai.Client(api_key=api_key) if api_key else None
+        if api_key:
+            timeout_ms = max(1000, int(timeout_seconds * 1000))
+            http_opts = types.HttpOptions(
+                timeout=timeout_ms,
+                retry_options=types.HttpRetryOptions(attempts=1),
+            )
+            self._client = genai.Client(api_key=api_key, http_options=http_opts)
+        else:
+            self._client = None
 
     def is_configured(self) -> bool:
         return bool(self._api_key and self._client is not None)
@@ -52,7 +61,7 @@ class GeminiProvider(BaseLLMProvider):
         return self._client
 
     def _translate_error(self, exc: Exception, model: str) -> Exception:
-        if isinstance(exc, TimeoutError):
+        if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
             return ProviderTimeoutError(
                 "Gemini request timed out.",
                 provider=self.provider_id,
@@ -215,10 +224,13 @@ class GeminiProvider(BaseLLMProvider):
         )
 
         try:
-            response = await client.aio.models.generate_content(
-                model=provider_model_id,
-                contents=contents,
-                config=config,
+            response = await asyncio.wait_for(
+                client.aio.models.generate_content(
+                    model=provider_model_id,
+                    contents=contents,
+                    config=config,
+                ),
+                timeout=self._timeout,
             )
         except Exception as exc:
             raise self._translate_error(exc, provider_model_id) from exc
@@ -268,10 +280,13 @@ class GeminiProvider(BaseLLMProvider):
         )
 
         try:
-            response = await client.aio.models.generate_content(
-                model=provider_model_id,
-                contents=contents,
-                config=config,
+            response = await asyncio.wait_for(
+                client.aio.models.generate_content(
+                    model=provider_model_id,
+                    contents=contents,
+                    config=config,
+                ),
+                timeout=self._timeout,
             )
         except Exception as exc:
             raise self._translate_error(exc, provider_model_id) from exc
@@ -344,13 +359,17 @@ class GeminiProvider(BaseLLMProvider):
             temperature=self._effective_temperature(request, provider_model_id),
             max_output_tokens=request.max_output_tokens,
             tools=[types.Tool(function_declarations=declarations)],
+            thinking_config=self._structured_thinking_config(provider_model_id),
         )
 
         try:
-            response = await client.aio.models.generate_content(
-                model=provider_model_id,
-                contents=contents,
-                config=config,
+            response = await asyncio.wait_for(
+                client.aio.models.generate_content(
+                    model=provider_model_id,
+                    contents=contents,
+                    config=config,
+                ),
+                timeout=self._timeout,
             )
         except Exception as exc:
             raise self._translate_error(exc, provider_model_id) from exc
@@ -398,10 +417,13 @@ class GeminiProvider(BaseLLMProvider):
         )
 
         try:
-            response_stream = await client.aio.models.generate_content_stream(
-                model=provider_model_id,
-                contents=contents,
-                config=config,
+            response_stream = await asyncio.wait_for(
+                client.aio.models.generate_content_stream(
+                    model=provider_model_id,
+                    contents=contents,
+                    config=config,
+                ),
+                timeout=self._timeout,
             )
         except Exception as exc:
             raise self._translate_error(exc, provider_model_id) from exc
@@ -417,7 +439,15 @@ class GeminiProvider(BaseLLMProvider):
         finish_reason: str | None = None
 
         try:
-            async for chunk in response_stream:
+            stream_iter = response_stream.__aiter__()
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(
+                        stream_iter.__anext__(),
+                        timeout=self._timeout,
+                    )
+                except StopAsyncIteration:
+                    break
                 text = self._extract_text(chunk)
                 if text:
                     yield AIStreamEvent(

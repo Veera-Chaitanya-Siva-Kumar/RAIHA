@@ -5,12 +5,21 @@ export const API_BASE_URL = (
 export class ApiError extends Error {
   status: number;
   code: string;
+  retryAfterSeconds: number | null;
+  activeSyncId: string | null;
 
-  constructor(message: string, status: number, code = "API_ERROR") {
+  constructor(
+    message: string,
+    status: number,
+    code = "API_ERROR",
+    extra?: { retryAfterSeconds?: number | null; activeSyncId?: string | null }
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.retryAfterSeconds = extra?.retryAfterSeconds ?? null;
+    this.activeSyncId = extra?.activeSyncId ?? null;
   }
 }
 
@@ -144,7 +153,16 @@ export async function apiFetch<T>(
 
   if (!response.ok) {
     const message = await parseApiErrorMessage(response);
-    throw new ApiError(message, response.status);
+    const errorCode = response.headers.get("X-GitHub-Error-Code") || "API_ERROR";
+    const retryRaw = response.headers.get("Retry-After");
+    const parsedRetry = retryRaw ? Number.parseInt(retryRaw, 10) : Number.NaN;
+    const retryAfterSeconds =
+      Number.isFinite(parsedRetry) && parsedRetry > 0 ? parsedRetry : null;
+    const activeSyncId = response.headers.get("X-GitHub-Active-Sync-Id") || null;
+    throw new ApiError(message, response.status, errorCode, {
+      retryAfterSeconds,
+      activeSyncId,
+    });
   }
 
   if (response.status === 204) {
@@ -189,8 +207,88 @@ export async function apiFetchBlob(
 
   if (!response.ok) {
     const message = await parseApiErrorMessage(response);
-    throw new ApiError(message, response.status);
+    const errorCode = response.headers.get("X-GitHub-Error-Code") || "API_ERROR";
+    const retryRaw = response.headers.get("Retry-After");
+    const parsedRetry = retryRaw ? Number.parseInt(retryRaw, 10) : Number.NaN;
+    const retryAfterSeconds =
+      Number.isFinite(parsedRetry) && parsedRetry > 0 ? parsedRetry : null;
+    const activeSyncId = response.headers.get("X-GitHub-Active-Sync-Id") || null;
+    throw new ApiError(message, response.status, errorCode, {
+      retryAfterSeconds,
+      activeSyncId,
+    });
   }
 
   return await response.blob();
+}
+
+export async function apiFetchRaw(
+  path: string,
+  options: ApiRequestOptions = {}
+): Promise<Response> {
+  const {
+    requiresAuth = true,
+    retryOnUnauthorized = true,
+    headers = {},
+    ...init
+  } = options;
+
+  const url = path.startsWith("http")
+    ? path
+    : `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
+
+  const requestHeaders: Record<string, string> = { ...headers };
+  if (
+    init.body &&
+    !(init.body instanceof FormData) &&
+    !requestHeaders["Content-Type"]
+  ) {
+    requestHeaders["Content-Type"] = "application/json";
+  }
+
+  if (requiresAuth) {
+    const token = getAccessToken();
+    if (token) {
+      requestHeaders["Authorization"] = `Bearer ${token}`;
+    }
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...init,
+      headers: requestHeaders,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
+    throw new ApiError(
+      "Unable to reach RAIHA backend service. Check that FastAPI is running.",
+      0,
+      "NETWORK_ERROR"
+    );
+  }
+
+  if (response.status === 401 && requiresAuth && retryOnUnauthorized) {
+    const refreshedToken = await runSingleFlightRefresh();
+    if (refreshedToken) {
+      return apiFetchRaw(path, {
+        ...options,
+        retryOnUnauthorized: false,
+        headers: {
+          ...headers,
+          Authorization: `Bearer ${refreshedToken}`,
+        },
+      });
+    }
+    onSessionExpired();
+  }
+
+  if (!response.ok) {
+    const message = await parseApiErrorMessage(response);
+    throw new ApiError(message, response.status, "API_ERROR");
+  }
+
+  return response;
 }

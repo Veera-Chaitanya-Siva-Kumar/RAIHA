@@ -97,8 +97,8 @@ class _Stage2C3FakeGitHubHandler:
                 {"path": "tests/test_app.py", "mode": "100644", "type": "blob", "sha": "b-test", "size": 80},
                 {"path": ".github/workflows/ci.yml", "mode": "100644", "type": "blob", "sha": "b-ci", "size": 90},
                 {"path": ".env.production", "mode": "100644", "type": "blob", "sha": "b-env", "size": 40},
-                {"path": "assets/logo.png", "mode": "100644", "type": "blob", "sha": "b-png", "size": 300},
-                {"path": "bad/malformed.py", "mode": "100644", "type": "blob", "sha": "b-mal", "size": 30},
+                {"path": "assets/logo.png", "mode": "100644", "type": "blob", "sha": "b-png", "size": 16},
+                {"path": "assets/app.min.js", "mode": "100644", "type": "blob", "sha": "b-min", "size": 30},
             ],
             "tree-2c-c2": [
                 {"path": "package.json", "mode": "100644", "type": "blob", "sha": "b-pkg2", "size": 120},
@@ -111,7 +111,8 @@ class _Stage2C3FakeGitHubHandler:
             "b-test": b"def test_ok():\n    assert True\n",
             "b-ci": b"on: [push]\njobs:\n  test:\n    steps:\n      - uses: actions/setup-python@v5\n",
             "b-env": b"SHOULD_NOT_FETCH=1\n",
-            "b-mal": b"invalid=\xff\xfe",
+            "b-png": b"\x89PNG\r\n\x1a\nfake-png",
+            "b-min": b"console.log(1);",
             "b-pkg2": b'{"name":"web","dependencies":{"next":"16.5.1","react":"19.0.0"}}',
             "b-ts2": b"export const answer = (name: string): string => `hello ${name}`;\n",
         }

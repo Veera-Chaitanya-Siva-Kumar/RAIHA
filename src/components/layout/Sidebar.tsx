@@ -19,6 +19,7 @@ import {
   Waypoints,
   X,
 } from "lucide-react";
+import { CosmicStarFlare } from "@/components/brand/CosmicBackdrop";
 import { RaihaWordmark } from "@/components/brand/RaihaWordmark";
 import { GitHubMarkIcon } from "@/components/ui/GitHubMarkIcon";
 import { useApp } from "@/context/AppContext";
@@ -26,34 +27,40 @@ import { useAuth } from "@/context/AuthContext";
 import { SIDEBAR_NAV_ITEMS, type NavItem } from "@/data/navigation";
 import { capitalizeRole, getInitials } from "@/utils/format";
 
+const NAV_GROUPS: Array<{ label: string; ids: string[] }> = [
+  { label: "Core", ids: ["dashboard", "ai-chat", "documents", "knowledge-base"] },
+  { label: "Intelligence", ids: ["agents", "github-analysis", "projects", "reports"] },
+  { label: "Workspace", ids: ["team", "settings"] },
+];
+
 function NavIcon({ icon, active }: { icon: NavItem["icon"]; active: boolean }) {
-  const cls = `h-[18px] w-[18px] shrink-0 transition-colors ${
+  const cls = `h-[17px] w-[17px] shrink-0 transition-all duration-150 ${
     active
       ? "text-[var(--nav-active-text)]"
-      : "text-[var(--text-body)] group-hover:text-[var(--text-primary)]"
+      : "text-[var(--text-muted)] group-hover:text-[var(--text-primary)]"
   }`;
 
   switch (icon) {
     case "dashboard":
-      return <LayoutGrid className={cls} strokeWidth={1.8} />;
+      return <LayoutGrid className={cls} strokeWidth={1.85} />;
     case "chat":
-      return <MessageSquareText className={cls} strokeWidth={1.8} />;
+      return <MessageSquareText className={cls} strokeWidth={1.85} />;
     case "documents":
-      return <FileText className={cls} strokeWidth={1.8} />;
+      return <FileText className={cls} strokeWidth={1.85} />;
     case "knowledge":
-      return <Database className={cls} strokeWidth={1.8} />;
+      return <Database className={cls} strokeWidth={1.85} />;
     case "agents":
-      return <Waypoints className={cls} strokeWidth={1.8} />;
+      return <Waypoints className={cls} strokeWidth={1.85} />;
     case "github":
       return <GitHubMarkIcon className={cls} />;
     case "projects":
-      return <Folder className={cls} strokeWidth={1.8} />;
+      return <Folder className={cls} strokeWidth={1.85} />;
     case "reports":
-      return <BarChart2 className={cls} strokeWidth={1.8} />;
+      return <BarChart2 className={cls} strokeWidth={1.85} />;
     case "team":
-      return <Users className={cls} strokeWidth={1.8} />;
+      return <Users className={cls} strokeWidth={1.85} />;
     case "settings":
-      return <Settings className={cls} strokeWidth={1.8} />;
+      return <Settings className={cls} strokeWidth={1.85} />;
   }
 }
 
@@ -76,9 +83,19 @@ export function Sidebar() {
         setProfileMenuOpen(false);
       }
     }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setProfileMenuOpen(false);
+        setIsMobileSidebarOpen(false);
+      }
+    }
     document.addEventListener("mousedown", onOutside);
-    return () => document.removeEventListener("mousedown", onOutside);
-  }, []);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [setIsMobileSidebarOpen]);
 
   const displayName = user?.full_name ?? "Account";
   const displayRole = capitalizeRole(user?.role);
@@ -92,17 +109,28 @@ export function Sidebar() {
     router.replace("/login");
   }
 
+  const itemMap = new Map(SIDEBAR_NAV_ITEMS.map((item) => [item.id, item]));
+
   const sidebarContent = (
-    <aside className="flex h-full w-[268px] shrink-0 flex-col border-r border-[var(--border-divider)] bg-[var(--bg-sidebar)] select-none">
+    <aside className="relative flex h-full w-[264px] shrink-0 flex-col border-r border-[var(--cosmic-rim-border)] bg-[var(--bg-sidebar)] select-none">
+      {/* Subtle top specular illumination along rail edge */}
+      <span
+        aria-hidden="true"
+        className="cosmic-specular-edge pointer-events-none absolute inset-x-5 top-0 h-px opacity-75"
+      />
+
       {/* Brand Header */}
-      <div className="flex items-start justify-between px-5 pt-6 pb-5">
+      <div className="flex items-start justify-between px-5 pt-5 pb-4">
         <Link
           href="/"
           onClick={() => setIsMobileSidebarOpen(false)}
-          className="group block focus:outline-none"
+          className="group block rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-active)]"
         >
-          <RaihaWordmark size="sm" />
-          <p className="mt-1.5 text-[11.5px] font-normal tracking-[0.01em] text-[var(--text-body)]">
+          <div className="flex items-center gap-2">
+            <RaihaWordmark size="sm" />
+            <CosmicStarFlare className="h-2.5 w-2.5 text-[var(--text-secondary)] opacity-75 transition-transform duration-300 group-hover:scale-125 group-hover:opacity-100" />
+          </div>
+          <p className="mt-1.5 text-[11px] font-normal tracking-[0.02em] text-[var(--text-muted)]">
             The Arcane Intelligence Core
           </p>
         </Link>
@@ -111,45 +139,60 @@ export function Sidebar() {
           type="button"
           onClick={() => setIsMobileSidebarOpen(false)}
           aria-label="Close navigation menu"
-          className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)] lg:hidden cursor-pointer"
+          className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-active)] lg:hidden cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      {/* Navigation List */}
+      {/* Grouped Navigation List */}
       <nav
         aria-label="Primary Navigation"
-        className="flex-1 overflow-y-auto px-3.5 py-1 space-y-1"
+        className="flex-1 overflow-y-auto px-3 py-1 space-y-4"
       >
-        {SIDEBAR_NAV_ITEMS.map((item) => {
-          const isActive =
-            item.href === "/"
-              ? pathname === "/"
-              : pathname.startsWith(item.href);
+        {NAV_GROUPS.map((group) => {
+          const items = group.ids
+            .map((id) => itemMap.get(id))
+            .filter((item): item is NavItem => Boolean(item));
+          if (items.length === 0) return null;
 
           return (
-            <Link
-              key={item.id}
-              href={item.href}
-              onClick={() => setIsMobileSidebarOpen(false)}
-              className={`group flex items-center gap-3.5 rounded-[10px] px-3.5 py-2.5 text-[13.5px] transition-all duration-150 ${
-                isActive
-                  ? "bg-[var(--nav-active-bg)] text-[var(--nav-active-text)] font-semibold shadow-sm"
-                  : "text-[var(--text-body)] font-medium hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <NavIcon icon={item.icon} active={isActive} />
-              <span className="truncate">{item.label}</span>
-            </Link>
+            <div key={group.label} className="space-y-1">
+              <p className="px-3 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]/80">
+                {group.label}
+              </p>
+              {items.map((item) => {
+                const isActive =
+                  item.href === "/"
+                    ? pathname === "/"
+                    : pathname.startsWith(item.href);
+
+                return (
+                  <Link
+                    key={item.id}
+                    href={item.href}
+                    aria-current={isActive ? "page" : undefined}
+                    onClick={() => setIsMobileSidebarOpen(false)}
+                    className={`group relative flex items-center gap-3 rounded-[10px] px-3 py-2 text-[13px] transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-active)] ${
+                      isActive
+                        ? "bg-[var(--nav-active-bg)] text-[var(--nav-active-text)] font-semibold shadow-[var(--cosmic-btn-glow)]"
+                        : "border border-transparent text-[var(--text-body)] font-medium hover:border-[var(--cosmic-rim-border)] hover:bg-[var(--bg-surface)]/75 hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <NavIcon icon={item.icon} active={isActive} />
+                    <span className="truncate">{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
           );
         })}
       </nav>
 
       {/* Bottom User Profile Card */}
-      <div ref={menuRef} className="relative p-3.5 pt-2">
+      <div ref={menuRef} className="relative p-3 pt-2">
         {profileMenuOpen && (
-          <div className="absolute bottom-[74px] left-3.5 right-3.5 z-40 rounded-xl border border-[var(--border-default)] bg-[var(--bg-card)] p-1.5 shadow-2xl">
+          <div className="cosmic-card cosmic-modal-enter absolute bottom-[72px] left-3 right-3 z-40 rounded-xl border border-[var(--cosmic-rim-hover)] p-1.5 backdrop-blur-xl">
             <button
               type="button"
               onClick={() => {
@@ -157,10 +200,10 @@ export function Sidebar() {
                 router.push("/settings");
                 setIsMobileSidebarOpen(false);
               }}
-              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface)] cursor-pointer"
             >
               <User className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-              <span>Profile & Settings</span>
+              <span>Profile &amp; Settings</span>
             </button>
             <button
               type="button"
@@ -168,7 +211,7 @@ export function Sidebar() {
                 setProfileMenuOpen(false);
                 setGlobalSearchOpen(true);
               }}
-              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-surface)] cursor-pointer"
             >
               <Keyboard className="h-3.5 w-3.5 text-[var(--text-muted)]" />
               <span>Command Search (Ctrl+K)</span>
@@ -177,7 +220,7 @@ export function Sidebar() {
             <button
               type="button"
               onClick={() => void handleSignOut()}
-              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-[#EF4444] hover:bg-[#EF4444]/10 cursor-pointer"
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs text-[#EF4444] transition-colors hover:bg-[#EF4444]/10 cursor-pointer"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span>Sign Out</span>
@@ -185,16 +228,16 @@ export function Sidebar() {
           </div>
         )}
 
-        <div className="flex items-center justify-between rounded-xl border border-[var(--border-divider)] bg-[var(--bg-sidebar-card)] px-3 py-2.5">
+        <div className="cosmic-card flex items-center justify-between rounded-xl border border-[var(--cosmic-rim-border)] px-3 py-2.5 transition-colors hover:border-[var(--cosmic-rim-hover)]">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--text-primary)] text-xs font-bold text-[var(--bg-main)]">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--cosmic-rim-hover)] bg-[var(--text-primary)] text-[11px] font-bold text-[var(--bg-main)] shadow-[var(--cosmic-glow-soft)]">
               {initials}
             </div>
             <div className="min-w-0">
-              <p className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+              <p className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
                 {displayName}
               </p>
-              <p className="truncate text-[11px] text-[var(--text-muted)]">
+              <p className="truncate text-[10.5px] text-[var(--text-muted)]">
                 {displayRole}
               </p>
             </div>
@@ -203,7 +246,8 @@ export function Sidebar() {
             type="button"
             onClick={() => setProfileMenuOpen((prev) => !prev)}
             aria-label="User profile options"
-            className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] cursor-pointer"
+            aria-expanded={profileMenuOpen}
+            className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-active)] cursor-pointer"
           >
             <MoreHorizontal className="h-4 w-4" />
           </button>
@@ -220,7 +264,7 @@ export function Sidebar() {
 
       {isMobileSidebarOpen && (
         <div
-          className="fixed inset-0 z-50 flex lg:hidden bg-black/75 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex lg:hidden bg-black/75 backdrop-blur-[3px]"
           onClick={() => setIsMobileSidebarOpen(false)}
         >
           <div className="h-full" onClick={(e) => e.stopPropagation()}>
